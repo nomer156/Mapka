@@ -17,6 +17,7 @@ export function createRoutes({
   draft,
   saveDraft,
   blocked = () => false,
+  dialogOpen = () => false,
 }) {
   const L = window.L;
   const pane = 'fieldRoutes';
@@ -141,7 +142,8 @@ export function createRoutes({
   });
 
   function pick(route, at) {
-    if (work || blocked()) return;
+    // A sticker may already have handled this map tap. Menu commands still need start() and list().
+    if (work || blocked() || dialogOpen()) return;
     const choices = [];
     for (const item of lines.values()) {
       const nearest = item.paths[0].closestLayerPoint(at);

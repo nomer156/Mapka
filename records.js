@@ -329,10 +329,12 @@ export function createRecords({
       `
       <small>В копии опоры, пути, стикеры и вложения. Вся база включает корзину. Черновики не входят.</small>
       <select aria-label="Состав копии"><option value="all">Все папки</option><option value="current">Текущий выезд</option></select>
+      <details data-protect><summary>Защищённая копия · .mapka</summary><div class="stack">
+      <small>Придумайте пароль для этого файла. Он понадобится только при восстановлении.</small>
       <input type="password" autocomplete="new-password" placeholder="Пароль · от 12 символов" aria-label="Пароль для новой копии">
       <input type="password" autocomplete="new-password" placeholder="Повторите пароль" aria-label="Повтор пароля" data-repeat>
       <button class="primary">Защитить копию · .mapka</button>
-      <small>Сохраните пароль отдельно. Для ручного переноса в разрешённое приватное хранилище GitHub используйте только .mapka. Сайт ничего не отправляет.</small>
+      <small>Сохраните пароль отдельно от файла. Сайт ничего не отправляет.</small></div></details>
       <button data-queue>Пакеты для передачи</button><details><summary>JSON без защиты</summary><div class="stack">
         <small>Файл содержит открытые рабочие данные. Не публикуйте его.</small>
         <button data-json>Скачать JSON</button>
@@ -341,10 +343,15 @@ export function createRecords({
       </div></details>
       <b>Добавить папки из копии</b>
       <input type="file" aria-label="Файл копии" accept=".json,.mapka,application/json,application/octet-stream">
-      <input type="password" autocomplete="off" placeholder="Пароль для .mapka" aria-label="Пароль для восстановления" data-key>
+      <input type="password" autocomplete="off" placeholder="Пароль для .mapka" aria-label="Пароль для восстановления" data-key hidden>
       <button data-restore>Проверить копию</button>`,
     );
     q('[data-queue]').onclick = outbox;
+    q('[type=file]').onchange = e => {
+      const field = q('[data-key]');
+      field.value = '';
+      field.hidden = !/\.mapka$/i.test(e.target.files[0]?.name || '');
+    };
     const scope = () => (q('select').value === 'current' ? { trips: [trip()] } : get());
     const prefix = 'Mapka_' + new Date().toISOString().slice(0, 16).replace(':', '-');
     function task(selector, fn) {
@@ -392,7 +399,13 @@ export function createRecords({
     task('[data-restore]', async () => {
       const file = q('[type=file]').files[0];
       if (!file) return notify('Укажите файл .json или .mapka');
-      const trips = await restore(file, q('[data-key]').value);
+      const key = q('[data-key]');
+      if (key.hidden && await file.slice(0, 11).text() === 'MAPKA2-AES1') {
+        key.hidden = false;
+        key.focus();
+        return notify('Для восстановления нужен пароль этого файла.');
+      }
+      const trips = await restore(file, key.value);
       if (!q('[data-restore]').isConnected) return;
       const confirm = panel(
         'Добавить папки?',

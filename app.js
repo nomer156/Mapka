@@ -356,7 +356,9 @@ function initControls() {
   $('minus').onclick = () => map.zoomOut();
   $('fit').onclick = fit;
   $('stored').onclick = () => {
-    if (!failed) return records.files();
+    if (!failed) {
+      return notify(pending ? 'Сохраняем изменения…' : 'Выезд сохранён в этом браузере. Копии — в меню папок.');
+    }
     const box = show(
       'Ошибка записи',
       '<p>' + escape(failed) + '</p><button>Повторить</button><button class="primary">Скачать копию</button>',
@@ -664,7 +666,8 @@ async function boot() {
     ...api,
     map,
     refresh,
-    blocked: () => !!selected || stickers.active() || $('sheet').open,
+    blocked: () => !!selected || stickers.active(),
+    dialogOpen: () => $('sheet').open,
     draft: () => d.draft,
     saveDraft: (value, persist = true) => {
       d.draft = value;
