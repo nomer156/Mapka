@@ -1,0 +1,6 @@
+{
+  "env": {"browser":true,"worker":true,"es2024":true},
+  "globals": {"L":"readonly","proj4":"readonly"},
+  "rules": {"no-undef":"error"},
+  "ignorePatterns":["vendor/**",".codex/**"]
+}

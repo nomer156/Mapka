@@ -25,6 +25,7 @@ exports/
 captures/
 offline/
 *.json
+!.oxlintrc.json
 !package.json
 !package-lock.json
 !tsconfig*.json
@@ -36,6 +37,9 @@ offline/
 *.kmz
 *.db*
 *.sqlite*
+*.mapka
+*.osm
+*.pbf
 *.pmtiles
 *.mbtiles
 *.gpkg

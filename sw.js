@@ -1,18 +1,57 @@
-const cacheName='mapka-shell-v1';
-const pages=['./index.html','./icon.svg','./manifest.webmanifest'];
-self.addEventListener('install', e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(pages)).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil((async()=>{
- for(const key of await caches.keys())if(key.startsWith('mapka-shell-')&&key!==cacheName)await caches.delete(key);
- await self.clients.claim()
-})()));
-self.addEventListener('fetch',e=>{
- const u=new URL(e.request.url),base=new URL(self.registration.scope);
- if(e.request.method!=='GET'||u.origin!==base.origin||!u.pathname.startsWith(base.pathname))return;
- const path='./'+(u.pathname.slice(base.pathname.length)||'index.html');
- if(!pages.includes(path))return;
- e.respondWith((async()=>{
- const c=await caches.open(cacheName);
- try{const res=await fetch(e.request);if(res.ok){await c.put(path,res.clone());return res}return (await c.match(path))||res}
- catch{return (await c.match(path))||Response.error()}
- })())
+// Install all dependencies as one revision. Never prefetch or store external tiles.
+const root = new URL(self.registration.scope);
+const prefix = 'mapka-v2:' + root.pathname + ':';
+const version = prefix + 'rc2';
+const files = [
+  'index.html',
+  'manifest.webmanifest',
+  'icon.svg',
+  'icon-192.png',
+  'icon-512.png',
+  'app.css',
+  'routes.css',
+  'offline.css',
+  'vendor/leaflet.css',
+  'vendor/leaflet.js',
+  'vendor/proj4.js',
+  'app.js',
+  'ui.js',
+  'maps.js',
+  'offline.js',
+  'routes.js',
+  'storage.js',
+  'field.js',
+  'records.js',
+  'notes.js',
+  'outbox.js',
+];
+const paths = new Set(files.map((path) => new URL(path, root).pathname));
+self.addEventListener('install', (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(version);
+      await cache.addAll(files.map((path) => new Request(new URL(path, root), { cache: 'reload' })));
+    })(),
+  ),
+);
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys())
+        if (key.startsWith(prefix) && key !== version) await caches.delete(key);
+      await self.clients.claim();
+    })(),
+  ),
+);
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== root.origin) return;
+  if (url.pathname === root.pathname) url.pathname += 'index.html';
+  if (!paths.has(url.pathname)) return;
+  event.respondWith(
+    (async () => {
+      const shell = await caches.open(version);
+      return (await shell.match(url, { ignoreSearch: true })) || fetch(event.request);
+    })(),
+  );
 });
