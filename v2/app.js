@@ -1,0 +1,798 @@
+import { load, save } from './storage.js';
+import { tags, names, colors, code, decode, color } from './field.js';
+import { createRoutes } from './routes.js';
+import { createRecords } from './records.js';
+import { setupMaps } from './maps.js';
+import { $, escape, show, close, notify, icon, confirmAction } from './ui.js';
+import { editNote } from './notes.js';
+
+const L = window.L;
+const map = L.map('map', {
+  zoomControl: false,
+  preferCanvas: true,
+  maxZoom: 22,
+  minZoom: 2,
+  attributionControl: false,
+  zoomSnap: 1,
+});
+L.control.attribution({ prefix: false }).addTo(map);
+L.control.scale({ imperial: false, maxWidth: 80 }).addTo(map);
+let movingPin;
+const markers = new Map(),
+  user = L.layerGroup().addTo(map),
+  ghost = L.layerGroup().addTo(map);
+let d,
+  records,
+  routes,
+  offline,
+  selected = null,
+  moving = false,
+  along = false,
+  chosen = [],
+  gps = null,
+  auto = false,
+  follow = false,
+  watch = null;
+let pending = 0,
+  failed = '',
+  track = null,
+  lastMove = 0;
+const trip = () => d.trips[d.i];
+const point = () => trip().p.find((p) => p.id === selected);
+const busy = () => selected !== null || routes.active();
+const center = () => map.getCenter().wrap();
+const where = (p) => [p.a, p.b];
+const fresh = () => gps && Date.now() - gps.time < 10000;
+const past = [],
+  future = [];
+const api = { trip, commit, show, close, notify, escape };
+function statusStore() {
+  $('stored').textContent = failed ? '⚠ Не записано' : pending ? 'Запись…' : '✓ На устройстве';
+  $('stored').classList.toggle('fail', !!failed);
+}
+function store() {
+  if (!d) return;
+  pending++;
+  statusStore();
+  save(d)
+    .then(
+      () => {
+        failed = '';
+      },
+      (e) => {
+        failed = e.message || 'Нет места';
+        notify('Не записано. Откройте «Не записано» для копии');
+      },
+    )
+    .finally(() => {
+      pending--;
+      statusStore();
+    });
+}
+// Точки меняются заменой объекта. История разделяет неизменяемые точки и вложения.
+function snapshot(label) {
+  return {
+    label,
+    i: d.i,
+    trips: d.trips.map((t) => ({ ...t, p: t.p.slice(), routes: structuredClone(t.routes) })),
+  };
+}
+function commit(label, mutator) {
+  const before = snapshot(label);
+  mutator();
+  past.push(before);
+  if (past.length > 50) past.shift();
+  future.length = 0;
+  if (d.prefs.vibration) navigator.vibrate?.(16);
+  refresh();
+  store();
+}
+function replay(from, to) {
+  if (routes.active()) return routes.undo();
+  if (selected || !from.length) return;
+  const prev = from.pop();
+  to.push(snapshot(prev.label));
+  d.i = prev.i;
+  d.trips = prev.trips;
+  reset();
+  refresh();
+  store();
+  fit();
+  notify((from === past ? 'Отменено: ' : 'Повторено: ') + prev.label);
+}
+function reset() {
+  selected = null;
+  moving = false;
+  along = false;
+  chosen = [];
+  d.edit = null;
+  track = null;
+  movingPin = null;
+  ghost.clearLayers();
+}
+function finishEdit() {
+  reset();
+  refresh();
+  store();
+}
+function requestCancel() {
+  if (along) {
+    along = false;
+    chosen = [];
+    refresh();
+    return;
+  }
+  if (routes.active())
+    return confirmAction(
+      'Отменить построение?',
+      'Новые опоры сохранятся, черновик пути будет убран.',
+      'Отменить путь',
+      () => routes.cancel(),
+    );
+  if (!selected) return;
+  if (moving || code(chosen) !== point().t) {
+    confirmAction(
+      'Отменить правку?',
+      'Сохранённая опора останется без изменений.',
+      'Отменить правку',
+      finishEdit,
+    );
+  } else finishEdit();
+}
+function draftEdit() {
+  d.edit = selected ? { id: selected, chosen: [...chosen], moving, ll: whereFromMap() } : null;
+}
+function whereFromMap() {
+  const c = center();
+  return [c.lat, c.lng];
+}
+function fit() {
+  follow = false;
+  const pts = trip().p;
+  if (pts.length) map.fitBounds(pts.map(where), { maxZoom: 19, padding: [32, 32], animate: false });
+}
+function select(id) {
+  if (routes.active()) return routes.tap(id);
+  if (selected && (moving || code(chosen) !== point().t)) return requestCancel();
+  selected = id;
+  auto = follow = false;
+  const p = point();
+  chosen = decode(p.t);
+  map.setView(where(p), Math.max(map.getZoom(), 18), { animate: false });
+  draftEdit();
+  refresh();
+  store();
+}
+function renderPoints() {
+  const keep = new Set();
+  const bounds = map.getBounds().pad(0.3);
+  for (const p of trip().p) {
+    const active = p.id === selected;
+    if (!active && !bounds.contains(where(p))) continue;
+    keep.add(p.id);
+    let pin = markers.get(p.id);
+    const style = {
+      weight: active ? 4 : 2,
+      color: active ? '#12333b' : 'white',
+      fillColor: color(p.t),
+      fillOpacity: active && moving ? 0.27 : 1,
+    };
+    if (!pin) {
+      pin = L.circleMarker(where(p), { bubblingMouseEvents: false, radius: 9, ...style })
+        .on('click', () => select(p.id))
+        .addTo(map);
+      markers.set(p.id, pin);
+    }
+    const key = p.t + active + moving;
+    if (pin.key !== key) {
+      pin.setRadius(active ? 13 : 9);
+      pin.setStyle(style);
+      pin.key = key;
+    }
+    if (!pin.getLatLng().equals(where(p))) pin.setLatLng(where(p));
+  }
+  for (const [id, pin] of markers)
+    if (!keep.has(id)) {
+      pin.remove();
+      markers.delete(id);
+    }
+}
+function preview() {
+  if (!moving) return;
+  const p = point(),
+    c = center();
+  if (!track)
+    track = L.polyline([where(p), c], {
+      interactive: false,
+      color: '#123f47',
+      dashArray: '5 6',
+      weight: 2,
+    }).addTo(ghost);
+  if (!movingPin)
+    movingPin = L.circleMarker(c, {
+      interactive: false,
+      radius: 12,
+      color: '#fff',
+      weight: 3,
+      fillColor: color(p.t),
+      fillOpacity: 1,
+    }).addTo(ghost);
+  movingPin.setLatLng(c);
+  track.setLatLngs([where(p), c]);
+  routes.preview(p.id, c);
+  $('summary').textContent = 'Смещение · ' + map.distance(where(p), c).toFixed(1) + ' м';
+}
+function status() {
+  const c = center();
+  $('position').textContent = auto
+    ? fresh()
+      ? 'GPS ±' + Math.ceil(gps.r) + ' м'
+      : watch === null
+        ? 'Нет GPS · повторить'
+        : 'Ожидание GPS…'
+    : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
+  if (routes?.active()) $('summary').textContent = routes.status();
+  else if (selected && !moving)
+    $('summary').textContent =
+      point().src +
+      ' · ' +
+      (point().at
+        ? new Date(point().at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        : 'Опора');
+  if (moving) preview();
+}
+function panel() {
+  const route = routes.active(),
+    edit = !!selected;
+  $('folder').firstElementChild.textContent = trip().name;
+  $('list').querySelector('span').textContent = trip().p.length;
+  $('modes').hidden = edit || (route && !along);
+  $('context').hidden = !edit && !route;
+  $('route').hidden = along;
+  $('tags').hidden = $('actions').hidden = moving || (route && !along);
+  $('routeActions').hidden = !route || along;
+  $('move').hidden = $('notes').hidden = $('remove').hidden = !edit || moving;
+  $('templates').hidden = edit;
+  $('manual').setAttribute('aria-pressed', !auto);
+  $('gps').setAttribute('aria-pressed', auto);
+  $('undo').disabled = edit || (!route && !past.length);
+  $('redo').disabled = edit || route || !future.length;
+  $('cross').hidden = auto || (edit && !moving) || (route && !along);
+  $('cross').classList.toggle('moving', moving);
+  $('move').disabled = $('apply').disabled = !chosen.length;
+  $('apply').innerHTML = edit ? icon('check') : icon('plus') + 'Добавить';
+  $('apply').setAttribute('aria-label', edit ? 'Сохранить опору' : 'Добавить опору');
+  $('acceptMove').hidden = !moving;
+  $('tagStatus').textContent = routes.status() && !route ? routes.status() : '';
+  $('tagStatus').hidden = !$('tagStatus').textContent;
+  tags.forEach((_, i) => $('tag' + i).setAttribute('aria-pressed', chosen.includes(i)));
+  status();
+}
+function refresh() {
+  if (routes.active()) follow = false;
+  routes.draw();
+  renderPoints();
+  panel();
+}
+function changeTags(value) {
+  chosen = value;
+  if (selected) {
+    draftEdit();
+    store();
+  }
+  panel();
+}
+function initControls() {
+  $('context').insertAdjacentHTML(
+    'beforeend',
+    '<button id="acceptMove" class="primary iconOnly" aria-label="Подтвердить перенос">' +
+      icon('check') +
+      '</button>',
+  );
+  $('modes').insertAdjacentHTML('afterend', '<small id="tagStatus" hidden></small>');
+  tags.forEach((tag, i) => {
+    const btn = document.createElement('button');
+    btn.id = 'tag' + i;
+    btn.textContent = names[i];
+    btn.title = tag;
+    btn.style.setProperty('--tag', colors[i]);
+    btn.onclick = () => changeTags(chosen.includes(i) ? chosen.filter((k) => k !== i) : [...chosen, i]);
+    $('tags').append(btn);
+  });
+  $('tags').append($('reset'));
+  $('reset').onclick = () => changeTags([]);
+  $('cancel').onclick = requestCancel;
+  $('apply').onclick = submit;
+  $('acceptMove').onclick = submit;
+  $('move').onclick = () => {
+    if (!chosen.length) return notify('Выберите теги перед переносом');
+    moving = true;
+    auto = follow = false;
+    map.setView(where(point()), map.getZoom(), { animate: false });
+    draftEdit();
+    refresh();
+    store();
+    notify('Двигайте карту под прицелом');
+  };
+  $('notes').onclick = () => editNote(point(), (patch) => commit('Заметка', () => replacePoint(patch)));
+  $('remove').onclick = removePoint;
+  $('undo').onclick = () => replay(past, future);
+  $('redo').onclick = () => replay(future, past);
+  $('route').onclick = () => {
+    follow = false;
+    routes.list();
+  };
+  $('stepBack').onclick = () => routes.undo();
+  $('finish').onclick = () => routes.finish();
+  $('addAlong').onclick = () => {
+    along = true;
+    panel();
+  };
+  $('manual').onclick = () => {
+    auto = follow = false;
+    panel();
+  };
+  $('gps').onclick = () => {
+    auto = follow = true;
+    locate();
+    panel();
+  };
+  $('locate').onclick = () => {
+    follow = true;
+    locate();
+  };
+  $('position').onclick = () => (auto && !fresh() ? locate() : coordinates());
+  $('plus').onclick = () => map.zoomIn();
+  $('minus').onclick = () => map.zoomOut();
+  $('fit').onclick = fit;
+  $('templates').onclick = templates;
+  $('stored').onclick = () => {
+    if (!failed) return records.files();
+    const box = show(
+      'Ошибка записи',
+      '<p>' + escape(failed) + '</p><button>Повторить</button><button class="primary">Скачать копию</button>',
+    );
+    box.querySelector('button').onclick = () => {
+      close();
+      store();
+    };
+    box.querySelector('.primary').onclick = records.files;
+  };
+  for (const [id, fn] of Object.entries({
+    folder: records.folders,
+    list: records.list,
+    settings,
+    txt: records.output,
+  })) {
+    $(id).onclick = () => (busy() ? notify('Сначала завершите правку или путь') : fn());
+  }
+}
+function replacePoint(patch) {
+  const i = trip().p.findIndex((p) => p.id === selected);
+  trip().p[i] = { ...trip().p[i], ...patch };
+}
+function removePoint() {
+  const refs = trip().routes.filter((r) => r.ids.includes(selected));
+  const next = trip()
+    .routes.map((r) => {
+      const ids = r.ids.filter((id) => id !== selected).filter((id, i, arr) => !i || id !== arr[i - 1]);
+      return { ...r, ids };
+    })
+    .filter((r) => r.ids.length >= 2);
+  const msg = refs.length
+    ? 'Затронуто путей: ' +
+      refs.length +
+      '. Соседние опоры соединятся напрямую. Удалится путей: ' +
+      (trip().routes.length - next.length) +
+      '.'
+    : 'Действие можно отменить стрелкой назад.';
+  confirmAction('Удалить опору?', msg, 'Удалить', () =>
+    commit('Удаление опоры', () => {
+      trip().p = trip().p.filter((p) => p.id !== selected);
+      trip().routes = next;
+      reset();
+    }),
+  );
+}
+function submit() {
+  const t = code(chosen);
+  if (!t) return;
+  const c = center();
+  if (selected && moving && trip().p.some((q) => q.id !== selected && map.distance(where(q), c) < 2)) {
+    return confirmAction(
+      'Рядом другая опора',
+      'Расстояние меньше двух метров. Перенести в эту точку?',
+      'Перенести',
+      () =>
+        commit('Перенос', () => {
+          replacePoint({ a: c.lat, b: c.lng, src: 'Карта', t });
+          reset();
+        }),
+    );
+  }
+  if (selected)
+    return commit(moving ? 'Перенос' : 'Правка опоры', () => {
+      replacePoint(moving ? { a: c.lat, b: c.lng, src: 'Карта', t } : { t });
+      reset();
+    });
+  if (auto && !fresh()) {
+    locate();
+    return notify('Дождитесь свежего сигнала GPS');
+  }
+  const [a, b] = auto ? gps.ll : [c.lat, c.lng];
+  const p = {
+    id: crypto.randomUUID(),
+    a,
+    b,
+    t,
+    at: Date.now(),
+    src: auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
+    author: d.prefs.author || '',
+  };
+  function add() {
+    close();
+    if (auto && Date.now() - p.atGps >= 10000) return notify('Координаты устарели. Повторите добавление');
+    delete p.atGps;
+    commit('Добавление опоры', () => {
+      trip().p.push(p);
+      if (!d.prefs.lock) chosen = [];
+    });
+    if (along) {
+      along = false;
+      routes.tap(p.id);
+      panel();
+    }
+    notify('Опора добавлена');
+  }
+  if (auto) p.atGps = gps.time;
+  const near = trip().p.find((q) => map.distance([a, b], where(q)) < 2);
+  if (!near && (!auto || gps.r <= 10)) return add();
+  const box = show(
+    'Проверить точку',
+    (near
+      ? '<p>Ближе 2 м уже есть опора.</p><button id="existing">' +
+        (along ? 'Включить её в путь' : 'Открыть опору') +
+        '</button>'
+      : '') +
+      (auto && gps.r > 10 ? '<p>Погрешность GPS ±' + Math.ceil(gps.r) + ' м</p>' : '') +
+      '<button class="primary">Добавить отдельно</button>',
+  );
+  if (near)
+    $('existing').onclick = () => {
+      close();
+      along = false;
+      select(near.id);
+      panel();
+    };
+  box.querySelector('.primary').onclick = add;
+}
+
+function coordinates() {
+  const root = show(
+    'Координаты WGS84',
+    '<small>Широта, долгота. Для GPS разрешите точное местоположение в настройках сайта.</small><input aria-label="Координаты"><button class="primary">Перейти к точке</button><button id="retry">Повторить GPS</button>',
+  );
+  const input = root.querySelector('input');
+  input.value = whereFromMap()
+    .map((x) => x.toFixed(7))
+    .join(', ');
+  root.querySelector('.primary').onclick = () => {
+    const text = input.value.trim(),
+      v = text.split(/[;,\s]+/).map(Number);
+    if (
+      v.length !== 2 ||
+      !v.every(Number.isFinite) ||
+      Math.abs(v[0]) > 85 ||
+      Math.abs(v[1]) > 180 ||
+      /^[,;]|[,;]$/.test(text)
+    )
+      return notify('Нужны широта и долгота через запятую');
+    close();
+    auto = follow = false;
+    map.setView(v, 19, { animate: false });
+    panel();
+  };
+  $('retry').onclick = () => {
+    close();
+    locate();
+  };
+}
+function fix(a, b, r, time = Date.now()) {
+  gps = { ll: [a, b], r, time };
+  user.clearLayers();
+  L.circle(gps.ll, { radius: r, interactive: false, weight: 1, color: '#176cd4' }).addTo(user);
+  L.circleMarker(gps.ll, {
+    radius: 6,
+    color: 'white',
+    fillColor: '#147dea',
+    fillOpacity: 1,
+    interactive: false,
+  }).addTo(user);
+  if (follow && !moving) {
+    map.setView(gps.ll, Math.max(map.getZoom(), 18), { animate: false });
+    follow = auto;
+  }
+  status();
+}
+function lost() {
+  gps = null;
+  user.clearLayers();
+  if (watch !== null) {
+    navigator.geolocation?.clearWatch(watch);
+    watch = null;
+  }
+  follow = false;
+  status();
+  notify('Нет GPS. Повторите поиск или выберите «По центру»');
+}
+function locate() {
+  if (moving) return notify('Перемещайте карту вручную');
+  if (fresh()) fix(...gps.ll, gps.r, gps.time);
+  if (window.Field?.gps) return window.Field.gps();
+  if (!navigator.geolocation || !isSecureContext) return lost();
+  if (watch === null)
+    watch = navigator.geolocation.watchPosition(
+      (p) => fix(p.coords.latitude, p.coords.longitude, p.coords.accuracy, p.timestamp),
+      lost,
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+    );
+}
+function templates() {
+  const sets = (d.prefs.sets ??= []);
+  const box = show(
+    'Наборы тегов',
+    '<label><input id="keep" type="checkbox">Сохранять выбор после добавления</label>' +
+      sets
+        .map(
+          (set, i) =>
+            '<div class="item"><button data-use="' +
+            i +
+            '">' +
+            set.map((k) => names[k]).join(' · ') +
+            '</button><button data-drop="' +
+            i +
+            '" class="danger">Убрать</button></div>',
+        )
+        .join('') +
+      (chosen.length
+        ? '<button class="primary">Запомнить выбор</button>'
+        : '<small>Выберите теги на панели, чтобы сохранить набор.</small>'),
+  );
+  $('keep').checked = !!d.prefs.lock;
+  $('keep').onchange = (e) => {
+    d.prefs.lock = e.target.checked;
+    store();
+  };
+  box.querySelectorAll('[data-use]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        changeTags([...sets[+b.dataset.use]]);
+        close();
+      }),
+  );
+  box.querySelectorAll('[data-drop]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        sets.splice(+b.dataset.drop, 1);
+        store();
+        templates();
+      }),
+  );
+  if (chosen.length)
+    box.querySelector('.primary').onclick = () => {
+      if (!sets.some((s) => code(s) === code(chosen))) sets.push([...chosen]);
+      store();
+      templates();
+    };
+}
+function settings() {
+  const root = show(
+    'Mapka · 2.0',
+    '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
+      (navigator.vibrate ? '<label><input type="checkbox" id="vibrate">Вибрация при изменении</label>' : '') +
+      '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small>',
+  );
+  $('files').onclick = records.files;
+  $('stats').onclick = records.stats;
+  $('regions').hidden = !offline;
+  $('regions').onclick = () => offline.open();
+  $('theme').value = d.prefs.theme || 'light';
+  $('theme').onchange = (e) => {
+    document.documentElement.dataset.theme = d.prefs.theme = e.target.value;
+    store();
+  };
+  $('author').value = d.prefs.author || '';
+  $('author').oninput = (e) => {
+    d.prefs.author = e.target.value.trim();
+    store();
+  };
+  if ($('vibrate')) {
+    $('vibrate').checked = !!d.prefs.vibration;
+    $('vibrate').onchange = (e) => {
+      d.prefs.vibration = e.target.checked;
+      store();
+    };
+  }
+  $('shellStatus').textContent = navigator.serviceWorker?.controller
+    ? 'Оболочка под управлением офлайн-кэша'
+    : 'Офлайн-запуск ещё не подтверждён';
+  const quota = root.querySelector('#quota');
+  navigator.storage
+    ?.estimate?.()
+    .then(({ usage, quota: total }) => {
+      quota.textContent =
+        'Данные сайта: ' +
+        Math.ceil(usage / 1048576) +
+        ' МБ. Доступно по квоте: ' +
+        Math.floor((total - usage) / 1048576) +
+        ' МБ';
+    })
+    .catch(() => {});
+}
+function installBack() {
+  function back() {
+    if (offline?.close() || close()) return true;
+    if (busy()) {
+      requestCancel();
+      return true;
+    }
+    return false;
+  }
+  Object.assign(window, { fix, lost, back });
+  const guard = () => {
+    if ((busy() || ($('sheet').open && !$('leave'))) && !history.state?.mapka)
+      history.pushState({ mapka: true }, '');
+  };
+  // Reserve one same-document entry only after a real interaction.
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      if (!history.state?.mapka) history.pushState({ mapka: true }, '');
+    },
+    { once: true },
+  );
+  new MutationObserver(guard).observe($('sheet'), { attributes: true, attributeFilter: ['open'] });
+  new MutationObserver(guard).observe($('context'), { attributes: true, attributeFilter: ['hidden'] });
+  window.addEventListener('popstate', () => {
+    if (back()) return guard();
+    if (history.state?.mapka || !document.hasFocus()) return;
+    const prompt = show(
+      'Выйти из Mapka?',
+      failed || pending
+        ? '<p>Есть неподтверждённая запись. Вернитесь и сохраните копию.</p><button class="primary">Вернуться</button>'
+        : '<p>Выезд останется на устройстве. Повторный жест «Назад» вернёт на предыдущую страницу.</p><button class="primary">Остаться</button><button id="leave">Выйти</button>',
+    );
+    prompt.querySelector('.primary').onclick = close;
+    if ($('leave'))
+      $('leave').onclick = () => {
+        close();
+        if (history.length > 2) history.back();
+        else notify('Выезд сохранён. Можно закрыть приложение.');
+      };
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (pending || failed || moving || routes.active() || (selected && code(chosen) !== point().t)) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+}
+async function boot() {
+  d = await load();
+  document.documentElement.dataset.theme = d.prefs.theme || 'light';
+  let pos = d.prefs.camera;
+  try {
+    const cam = JSON.parse(sessionStorage.getItem('Mapka.camera'));
+    if (cam?.id === trip().id) pos = cam.pos;
+  } catch {
+    /* Use the saved view. */
+  }
+  map.setView(pos?.slice(0, 2) || [55.68, 37.27], pos?.[2] || 12);
+  routes = createRoutes({
+    ...api,
+    map,
+    refresh,
+    blocked: () => !!selected,
+    draft: () => d.draft,
+    saveDraft: (value, persist = true) => {
+      d.draft = value;
+      if (persist) store();
+    },
+  });
+  records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
+  initControls();
+  if (!pos) fit();
+  installBack();
+  refresh();
+  map.on('dragstart', () => {
+    follow = false;
+  });
+  map.on('click', () => {
+    if (selected && !moving && !$('sheet').open) requestCancel();
+  });
+  map.on('move', () => {
+    if (!lastMove)
+      lastMove = requestAnimationFrame(() => {
+        lastMove = 0;
+        status();
+      });
+  });
+  map.on('moveend', () => {
+    renderPoints();
+    d.prefs.camera = [...whereFromMap(), map.getZoom()];
+    if (moving) {
+      draftEdit();
+      store();
+    }
+    // Camera movement alone should not rewrite all trips or claim the database revision.
+    try {
+      sessionStorage.setItem('Mapka.camera', JSON.stringify({ id: trip().id, pos: d.prefs.camera }));
+    } catch {
+      /* Keep the last saved view. */
+    }
+  });
+  if (window.ResizeObserver)
+    new ResizeObserver(() => map.invalidateSize({ pan: true, animate: false })).observe($('map'));
+  offline = await setupMaps({
+    map,
+    show,
+    close,
+    notify,
+    prefs: () => d.prefs,
+    store,
+    canZoom: () => moving || (!auto && (!routes.active() || along)),
+  });
+  setInterval(() => {
+    if (auto && !fresh()) status();
+  }, 2000);
+  if (d.draft || d.edit) {
+    const box = show(
+      'Продолжить работу?',
+      '<p>Остался черновик ' +
+        (d.draft ? 'пути' : 'правки опоры') +
+        '.</p><button class="primary">Продолжить</button><button class="danger">Убрать черновик</button>',
+    );
+    const resume = () => {
+      close();
+      if (d.draft) {
+        if (!routes.resume()) {
+          d.draft = null;
+          store();
+        }
+      } else if (d.edit && trip().p.some((p) => p.id === d.edit.id)) {
+        selected = d.edit.id;
+        chosen = d.edit.chosen;
+        moving = d.edit.moving;
+        map.setView(d.edit.ll, map.getZoom(), { animate: false });
+        refresh();
+      }
+    };
+    box.querySelector('.primary').onclick = resume;
+    $('sheet').addEventListener(
+      'close',
+      () => {
+        if ((d.draft || d.edit) && !busy()) resume();
+      },
+      { once: true },
+    );
+    box.querySelector('.danger').onclick = () => {
+      d.draft = null;
+      d.edit = null;
+      close();
+      store();
+    };
+  }
+}
+boot().catch((error) => {
+  console.error(error);
+  $('stored').textContent = 'Ошибка запуска';
+  show(
+    'Не удалось открыть выезд',
+    '<p>' +
+      escape(error.message) +
+      '</p><p>Не очищайте данные сайта. Проверьте свободное место и доступ к хранилищу.</p><button id="reload">Повторить</button>',
+  );
+  $('reload').onclick = () => location.reload();
+});
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('./sw.js').catch(() => notify('Офлайн-запуск недоступен'));

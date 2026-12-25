@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://server.arcgisonline.com; media-src 'self' data: blob:; worker-src 'self'"
+    />
+    <title>Mapka · Опоры МО</title>
+    <meta name="theme-color" content="#103640" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="vendor/leaflet.css" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="routes.css" />
+    <link rel="stylesheet" href="offline.css" />
+    <script src="vendor/leaflet.js"></script>
+    <script src="vendor/proj4.js"></script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <button id="settings" aria-label="Настройки и данные">
+        <img src="icon.svg" width="32" height="32" alt="" />
+      </button>
+      <button id="folder"><span>Загрузка…</span></button>
+      <button id="list" aria-label="Список опор"><span>0</span></button>
+      <button id="txt">TXT</button>
+    </header>
+    <main>
+      <div id="map"></div>
+      <div class="tools left"><button id="layers">Схема</button><button id="net"></button></div>
+      <div class="tools right">
+        <button id="locate" aria-label="Ко мне"></button><button id="plus" aria-label="Приблизить"></button
+        ><button id="minus" aria-label="Отдалить"></button><button id="fit" aria-label="Все опоры"></button>
+      </div>
+      <div id="cross"></div>
+      <div id="lens"></div>
+      <div class="tools history">
+        <button id="undo" aria-label="Отменить"></button><button id="redo" aria-label="Повторить"></button>
+      </div>
+      <div id="toast" role="status" hidden></div>
+    </main>
+    <section id="panel" aria-label="Инструменты выезда">
+      <div class="status"><button id="position">По центру</button><button id="stored">Загрузка…</button></div>
+      <div id="modes" class="row">
+        <button id="manual">По центру</button><button id="gps">GPS</button><button id="route">Путь</button>
+      </div>
+      <div id="context" class="row" hidden>
+        <strong id="summary"></strong><button id="cancel" aria-label="Отменить правку"></button>
+      </div>
+      <div id="tags"></div>
+      <div class="row" id="actions">
+        <button id="templates">Наборы</button><button id="reset">Сброс</button>
+        <button class="danger" id="remove" hidden aria-label="Удалить опору"></button>
+        <button id="notes" hidden aria-label="Заметки и фото"></button>
+        <button id="move" hidden>Переместить</button>
+        <button id="apply" class="primary" disabled>Добавить</button>
+      </div>
+      <div id="routeActions" class="row" hidden>
+        <button id="stepBack">Назад</button><button id="addAlong">＋ Опора</button
+        ><button id="finish" class="primary">Готово</button>
+      </div>
+    </section>
+    <dialog id="sheet" aria-labelledby="title">
+      <div class="row heading">
+        <h2 id="title"></h2>
+        <button aria-label="Закрыть" id="close"></button>
+      </div>
+      <div class="stack" id="box"></div>
+    </dialog>
+    <noscript>Для работы нужен JavaScript.</noscript>
+  </body>
+</html>
