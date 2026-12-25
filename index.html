@@ -61,6 +61,12 @@
         <button id="stickers">Стикеры</button><button id="reset">Сброс</button>
         <button class="danger" id="remove" hidden aria-label="Удалить опору"></button>
         <button id="move" hidden>Переместить</button>
+        <button
+          id="unlockTags"
+          hidden
+          aria-label="Снять фиксацию тегов"
+          title="Снять фиксацию тегов"
+        ></button>
         <button id="apply" class="primary" disabled>Добавить</button>
       </div>
       <div id="routeActions" class="row" hidden>
@@ -68,6 +74,7 @@
         ><button id="finish" class="primary">Готово</button>
       </div>
     </section>
+    <div id="lockHint" hidden aria-hidden="true"></div>
     <dialog id="sheet" aria-labelledby="title">
       <div class="row heading">
         <h2 id="title"></h2>

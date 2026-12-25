@@ -31,6 +31,7 @@ let d,
   moving = false,
   along = false,
   chosen = [],
+  tagLock = null,
   gps = null,
   auto = false,
   follow = false,
@@ -107,7 +108,8 @@ function reset() {
   selected = null;
   moving = false;
   along = false;
-  chosen = [];
+  if (tagLock?.tripId !== trip().id) tagLock = null;
+  chosen = tagLock?.tags ?? [];
   d.edit = null;
   track = null;
   movingPin = null;
@@ -122,7 +124,7 @@ function requestCancel() {
   if (stickers.active()) return stickers.cancel();
   if (along) {
     along = false;
-    chosen = [];
+    chosen = tagLock?.tags ?? [];
     refresh();
     return;
   }
@@ -260,7 +262,8 @@ function panel() {
   $('tags').hidden = $('actions').hidden = sticker || moving || (route && !along);
   $('routeActions').hidden = !route || along;
   $('move').hidden = $('remove').hidden = !edit || moving;
-  drawer.update(!sticker && !edit && !route, chosen);
+  const adding = !sticker && !edit && (!route || along);
+  drawer.update(adding && !route, chosen, adding, adding && !!tagLock);
   $('manual').setAttribute('aria-pressed', !auto);
   $('gps').setAttribute('aria-pressed', auto);
   $('undo').disabled = sticker || edit || (!route && !past.length);
@@ -282,6 +285,19 @@ function refresh() {
   routes.draw();
   stickers.draw();
   renderPoints();
+  panel();
+}
+function toggleTagLock() {
+  if (selected || !chosen.length || stickers.active() || (routes.active() && !along)) return;
+  if (tagLock) {
+    tagLock = null;
+    chosen = [];
+    notify('Фиксация снята');
+  } else {
+    tagLock = { tripId: trip().id, tags: [...chosen] };
+    notify('Закреплено: ' + chosen.map((i) => names[i]).join(' · '));
+  }
+  if (d.prefs.vibration) navigator.vibrate?.(20);
   panel();
 }
 function changeTags(value) {
@@ -306,11 +322,14 @@ function initControls() {
     btn.textContent = names[i];
     btn.title = tag;
     btn.style.setProperty('--tag', colors[i]);
-    btn.onclick = () => changeTags(chosen.includes(i) ? chosen.filter((k) => k !== i) : [...chosen, i]);
+    btn.onclick = () => {
+      if (!selected && tagLock) return notify('Сначала снимите фиксацию нажатием на замок');
+      changeTags(chosen.includes(i) ? chosen.filter((k) => k !== i) : [...chosen, i]);
+    };
     $('tags').append(btn);
   });
   $('tags').append($('reset'));
-  $('reset').onclick = () => changeTags([]);
+  $('reset').onclick = () => (!selected && tagLock ? toggleTagLock() : changeTags([]));
   $('cancel').onclick = requestCancel;
   $('apply').onclick = submit;
   $('stickers').onclick = stickers.open;
@@ -357,7 +376,9 @@ function initControls() {
   $('fit').onclick = fit;
   $('stored').onclick = () => {
     if (!failed) {
-      return notify(pending ? 'Сохраняем изменения…' : 'Выезд сохранён в этом браузере. Копии — в меню папок.');
+      return notify(
+        pending ? 'Сохраняем изменения…' : 'Выезд сохранён в этом браузере. Копии — в меню папок.',
+      );
     }
     const box = show(
       'Ошибка записи',
@@ -446,7 +467,7 @@ function submit() {
     delete p.atGps;
     commit('Добавление опоры', () => {
       trip().p.push(p);
-      chosen = [];
+      chosen = tagLock?.tags ?? [];
     });
     if (along) {
       along = false;
@@ -678,7 +699,7 @@ async function boot() {
   initControls();
   delete d.prefs.lock;
   delete d.prefs.sets;
-  drawer = createPanel(map, d.prefs, store, panel);
+  drawer = createPanel(map, d.prefs, store, panel, toggleTagLock);
   statusStore();
   if (!pos) fit();
   installBack();

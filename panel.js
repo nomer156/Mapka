@@ -1,7 +1,7 @@
-import { $, notify } from './ui.js';
+import { $, notify, icon } from './ui.js';
 import { tags } from './field.js';
 
-export function createPanel(map, prefs, store, render) {
+export function createPanel(map, prefs, store, render, toggleTagLock) {
   const panel = $('panel'),
     handle = $('handle'),
     grid = $('tags'),
@@ -18,7 +18,10 @@ export function createPanel(map, prefs, store, render) {
     automatic = false,
     manualOverride = false;
   const compact = () => folded && enabled;
-  function update(allow, selected) {
+  const unlock = $('unlockTags');
+  unlock.onclick = toggleTagLock;
+  bindSwipe(apply, toggleTagLock);
+  function update(allow, selected, canLock, locked) {
     enabled = allow;
     handle.hidden = !enabled;
     const small = compact();
@@ -27,6 +30,16 @@ export function createPanel(map, prefs, store, render) {
     handle.setAttribute('aria-label', small ? 'Развернуть панель' : 'Свернуть панель');
     if (small && apply.parentElement !== grid) grid.append(apply);
     if (!small && apply.parentElement !== $('actions')) $('actions').append(apply);
+    if (small && unlock.parentElement === $('actions')) $('stored').after(unlock);
+    if (!small && unlock.parentElement !== $('actions')) apply.before(unlock);
+    unlock.hidden = !locked;
+    panel.classList.toggle('tag-locked', locked);
+    apply.dataset.swipe = canLock ? 'on' : 'off';
+    apply.title = !canLock
+      ? ''
+      : locked
+        ? 'Добавить с закреплёнными тегами'
+        : 'Удерживайте и потяните вверх для фиксации';
     const hidden = selected.filter((n) => !order.slice(0, 3).includes(n)).length;
     handle.dataset.extra = small && hidden ? 'Ещё ' + hidden : '';
   }
@@ -180,4 +193,89 @@ export function createPanel(map, prefs, store, render) {
     true,
   );
   return { compact, update };
+}
+
+// Pointer capture keeps the swipe attached to the confirmation button above the panel.
+function bindSwipe(button, toggle) {
+  const hint = $('lockHint');
+  const threshold = 48;
+  let press = null,
+    suppress = false;
+  function showHint() {
+    const rect = button.getBoundingClientRect();
+    hint.innerHTML = icon('unlockTags') + '<span></span>';
+    hint.style.left = Math.max(8, Math.min(rect.right - 140, window.innerWidth - 148)) + 'px';
+    hint.style.top = Math.max(8, rect.top - 85) + 'px';
+    hint.hidden = false;
+    paint();
+  }
+  function paint() {
+    const ready = press.dy >= threshold && Math.abs(press.dx) < press.dy;
+    hint.classList.toggle('ready', ready);
+    const locked = !$('unlockTags').hidden;
+    hint.querySelector('span').textContent = ready ? 'Отпустите' : locked ? '↑ Снять' : '↑ Закрепить';
+    hint.style.setProperty('--progress', Math.min(1, Math.max(0, press.dy / threshold)));
+    return ready;
+  }
+  function clear() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press = null;
+    hint.hidden = true;
+  }
+  function cancel() {
+    if (press) suppress = true;
+    clear();
+  }
+  button.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    suppress = false;
+    if (button.disabled || button.dataset.swipe !== 'on') return;
+    button.setPointerCapture(e.pointerId);
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, dy: 0, dx: 0, timer: setTimeout(showHint, 250) };
+  });
+  function track(e) {
+    press.dx = e.clientX - press.x;
+    press.dy = press.y - e.clientY;
+    if (Math.hypot(press.dx, press.dy) > 10) suppress = true;
+    if (hint.hidden && press.dy > 10) {
+      clearTimeout(press.timer);
+      showHint();
+    }
+    return !hint.hidden && paint();
+  }
+  // Prevent a fast upward stroke from starting a fling that consumes the next tap.
+  button.addEventListener(
+    'touchmove',
+    (e) => {
+      if (press && e.cancelable) e.preventDefault();
+    },
+    { passive: false },
+  );
+  button.addEventListener('pointermove', (e) => {
+    if (press?.id === e.pointerId) track(e);
+  });
+  button.addEventListener('pointerup', (e) => {
+    if (press?.id !== e.pointerId) return;
+    const ready = track(e);
+    suppress ||= !hint.hidden;
+    clear();
+    if (ready) toggle();
+  });
+  button.addEventListener('pointercancel', cancel);
+  button.addEventListener('lostpointercapture', cancel);
+  window.addEventListener('blur', cancel);
+  button.addEventListener('contextmenu', (e) => e.preventDefault());
+  // A swipe must never also submit a point. Preserve keyboard activation.
+  button.addEventListener(
+    'click',
+    (e) => {
+      if (suppress && e.detail !== 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      suppress = false;
+    },
+    true,
+  );
 }
