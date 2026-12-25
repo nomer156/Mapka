@@ -11,7 +11,8 @@
 | Снимки, импорт и шифрование | storage.js | normalize, load, save, backup, restore |
 | Передача пакетов | outbox.js | keep, outbox |
 | Папки, отбор, статистика, TXT и копии | records.js | createRecords, folders, list, stats, preview, files |
-| Комментарий, фото, звук | notes.js | editNote |
+| Ручка и перестановка тегов | panel.js | createPanel, update, swap |
+| Стикеры | stickers.js, storage.js | createStickers, finish, normalize |
 | PWA и доставка | sw.js, manifest.webmanifest, icon.svg, icon-*.png | версия кэша и перечень зависимостей |
 | Встроенные зависимости | vendor/ | Leaflet 1.9.4 и Proj4js из исходного сайта, лицензии в LICENSE.md |
 
