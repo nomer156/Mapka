@@ -1,0 +1,84 @@
+dialog.local-map {
+  width: min(440px, 96vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px;
+  margin: auto;
+  box-shadow: var(--shadow);
+}
+.local-map::backdrop {
+  background: #031d2480;
+}
+.local-map > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.local-map h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.local-map p,
+.local-map small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.45;
+  font-size: 14px;
+}
+.local-map [role='status'] {
+  color: var(--error);
+}
+.local-map a,
+.local-map button,
+.local-map input[type='text'] {
+  display: inline-block;
+  font: inherit;
+  min-height: 44px;
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+  cursor: pointer;
+}
+.local-map input[type='text'],
+.local-map .local-load {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.local-map .local-load {
+  background: var(--action);
+  color: white;
+  font-weight: 600;
+}
+.local-map article {
+  position: static;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.local-map article strong,
+.local-map article small {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.local-map article button {
+  flex: 1;
+  font-size: 14px;
+  padding: 7px;
+}
+.local-map article button:last-child {
+  color: var(--error);
+}
+.local-map[aria-busy='true'] section {
+  opacity: 0.55;
+}
