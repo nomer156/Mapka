@@ -1,7 +1,7 @@
 // Install all dependencies as one revision. Never prefetch or store external tiles.
 const root = new URL(self.registration.scope);
 const prefix = 'mapka-v2:' + root.pathname + ':';
-const version = prefix + 'rc2';
+const version = prefix + 'rc3';
 const files = [
   'index.html',
   'manifest.webmanifest',
