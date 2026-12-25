@@ -21,9 +21,8 @@ const paths = {
   redo: 'm15 5 6 6-6 6m5-6H10q-7 0-7 8',
   close: 'm6 6 12 12M6 18 18 6',
   remove: 'M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7',
-  notes: 'M4 3h16v13l-5 5H4zM8 8h8m-8 4h5m2 9v-5h5',
+  stickers: 'M20 13V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h7l7-7Zm0 0h-4a3 3 0 0 0-3 3v4M8 9h.1M14 9h.1M8 13q1 1 2 1',
   check: 'm4 12 5 5 11-11',
-  templates: 'M3 5h7v6H3zM14 5h7v6h-7zM3 15h7v5H3zM17 15v5m-2.5-2.5h5',
 };
 export const icon = (name) =>
   '<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="' + paths[name] + '"/></svg>';
@@ -32,7 +31,7 @@ for (const name of Object.keys(paths)) {
   if (el) el.insertAdjacentHTML(name === 'folder' ? 'beforeend' : 'afterbegin', icon(name));
 }
 $('cancel').innerHTML = icon('close');
-for (const id of ['remove', 'notes', 'close', 'cancel']) $(id).classList.add('iconOnly');
+for (const id of ['remove', 'close', 'cancel']) $(id).classList.add('iconOnly');
 export function show(title, html) {
   $('title').textContent = title;
   const box = $('box');

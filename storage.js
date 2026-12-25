@@ -105,6 +105,34 @@ function normalize(data, names = []) {
         };
       }),
     };
+    if (!old && trip.stickers !== undefined) {
+      check(Array.isArray(trip.stickers), 'Неверный список стикеров');
+      result.stickers = trip.stickers.map((s) => {
+        check(
+          s &&
+            Number.isFinite(s.a) &&
+            Math.abs(s.a) <= 85.05113 &&
+            Number.isFinite(s.b) &&
+            Math.abs(s.b) <= 180,
+          'Проверьте координаты стикера',
+        );
+        const item = {
+          id: crypto.randomUUID(),
+          a: s.a,
+          b: s.b,
+          name: text(s.name, 40, true),
+          symbol: text(s.symbol ?? '', 16),
+        };
+        if (s.image) {
+          check(
+            s.image.length <= 65536 && s.image.startsWith('data:image/png;base64,'),
+            'Неверная картинка стикера',
+          );
+          item.image = readMedia(s.image, 'photo');
+        } else check(item.symbol.trim(), 'Нет значка стикера');
+        return item;
+      });
+    }
     if (Number.isFinite(trip.deleted) && trip.deleted > 0) result.deleted = trip.deleted;
     return result;
   });

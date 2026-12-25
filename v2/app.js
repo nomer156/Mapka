@@ -4,7 +4,9 @@ import { createRoutes } from './routes.js';
 import { createRecords } from './records.js';
 import { setupMaps } from './maps.js';
 import { $, escape, show, close, notify, icon, confirmAction } from './ui.js';
-import { editNote } from './notes.js';
+import { createPanel } from './panel.js';
+import { createStickers } from './stickers.js';
+let drawer, stickers;
 
 const L = window.L;
 const map = L.map('map', {
@@ -39,7 +41,7 @@ let pending = 0,
   lastMove = 0;
 const trip = () => d.trips[d.i];
 const point = () => trip().p.find((p) => p.id === selected);
-const busy = () => selected !== null || routes.active();
+const busy = () => selected !== null || routes.active() || stickers.active();
 const center = () => map.getCenter().wrap();
 const where = (p) => [p.a, p.b];
 const fresh = () => gps && Date.now() - gps.time < 10000;
@@ -49,6 +51,7 @@ const api = { trip, commit, show, close, notify, escape };
 function statusStore() {
   $('stored').textContent = failed ? '⚠ Не записано' : pending ? 'Запись…' : '✓ На устройстве';
   $('stored').classList.toggle('fail', !!failed);
+  $('panel').classList.toggle('write-error', !!failed);
 }
 function store() {
   if (!d) return;
@@ -116,6 +119,7 @@ function finishEdit() {
   store();
 }
 function requestCancel() {
+  if (stickers.active()) return stickers.cancel();
   if (along) {
     along = false;
     chosen = [];
@@ -148,10 +152,11 @@ function whereFromMap() {
 }
 function fit() {
   follow = false;
-  const pts = trip().p;
+  const pts = [...trip().p, ...(trip().stickers || [])];
   if (pts.length) map.fitBounds(pts.map(where), { maxZoom: 19, padding: [32, 32], animate: false });
 }
 function select(id) {
+  if (stickers.active()) return;
   if (routes.active()) return routes.tap(id);
   if (selected && (moving || code(chosen) !== point().t)) return requestCancel();
   selected = id;
@@ -231,7 +236,8 @@ function status() {
         ? 'Нет GPS · повторить'
         : 'Ожидание GPS…'
     : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
-  if (routes?.active()) $('summary').textContent = routes.status();
+  if (stickers?.active()) $('summary').textContent = stickers.name() + ' · Подведите карту';
+  else if (routes?.active()) $('summary').textContent = routes.status();
   else if (selected && !moving)
     $('summary').textContent =
       point().src +
@@ -242,27 +248,30 @@ function status() {
   if (moving) preview();
 }
 function panel() {
+  const sticker = stickers.active();
   const route = routes.active(),
     edit = !!selected;
   $('folder').firstElementChild.textContent = trip().name;
   $('list').querySelector('span').textContent = trip().p.length;
-  $('modes').hidden = edit || (route && !along);
-  $('context').hidden = !edit && !route;
+  $('stickers').hidden = sticker || edit || route;
+  $('modes').hidden = sticker || edit || (route && !along);
+  $('context').hidden = !sticker && !edit && !route;
   $('route').hidden = along;
-  $('tags').hidden = $('actions').hidden = moving || (route && !along);
+  $('tags').hidden = $('actions').hidden = sticker || moving || (route && !along);
   $('routeActions').hidden = !route || along;
-  $('move').hidden = $('notes').hidden = $('remove').hidden = !edit || moving;
-  $('templates').hidden = edit;
+  $('move').hidden = $('remove').hidden = !edit || moving;
+  drawer.update(!sticker && !edit && !route, chosen);
   $('manual').setAttribute('aria-pressed', !auto);
   $('gps').setAttribute('aria-pressed', auto);
-  $('undo').disabled = edit || (!route && !past.length);
-  $('redo').disabled = edit || route || !future.length;
-  $('cross').hidden = auto || (edit && !moving) || (route && !along);
+  $('undo').disabled = sticker || edit || (!route && !past.length);
+  $('redo').disabled = sticker || edit || route || !future.length;
+  $('cross').hidden = sticker || auto || (edit && !moving) || (route && !along);
   $('cross').classList.toggle('moving', moving);
   $('move').disabled = $('apply').disabled = !chosen.length;
-  $('apply').innerHTML = edit ? icon('check') : icon('plus') + 'Добавить';
+  $('apply').innerHTML = edit || drawer.compact() ? icon('check') : icon('plus') + 'Добавить';
   $('apply').setAttribute('aria-label', edit ? 'Сохранить опору' : 'Добавить опору');
-  $('acceptMove').hidden = !moving;
+  $('acceptMove').hidden = !moving && !sticker;
+  $('acceptMove').setAttribute('aria-label', sticker ? 'Поставить стикер' : 'Подтвердить перенос');
   $('tagStatus').textContent = routes.status() && !route ? routes.status() : '';
   $('tagStatus').hidden = !$('tagStatus').textContent;
   tags.forEach((_, i) => $('tag' + i).setAttribute('aria-pressed', chosen.includes(i)));
@@ -271,6 +280,7 @@ function panel() {
 function refresh() {
   if (routes.active()) follow = false;
   routes.draw();
+  stickers.draw();
   renderPoints();
   panel();
 }
@@ -303,7 +313,8 @@ function initControls() {
   $('reset').onclick = () => changeTags([]);
   $('cancel').onclick = requestCancel;
   $('apply').onclick = submit;
-  $('acceptMove').onclick = submit;
+  $('stickers').onclick = stickers.open;
+  $('acceptMove').onclick = () => (stickers.active() ? stickers.finish() : submit());
   $('move').onclick = () => {
     if (!chosen.length) return notify('Выберите теги перед переносом');
     moving = true;
@@ -314,7 +325,6 @@ function initControls() {
     store();
     notify('Двигайте карту под прицелом');
   };
-  $('notes').onclick = () => editNote(point(), (patch) => commit('Заметка', () => replacePoint(patch)));
   $('remove').onclick = removePoint;
   $('undo').onclick = () => replay(past, future);
   $('redo').onclick = () => replay(future, past);
@@ -345,7 +355,6 @@ function initControls() {
   $('plus').onclick = () => map.zoomIn();
   $('minus').onclick = () => map.zoomOut();
   $('fit').onclick = fit;
-  $('templates').onclick = templates;
   $('stored').onclick = () => {
     if (!failed) return records.files();
     const box = show(
@@ -435,7 +444,7 @@ function submit() {
     delete p.atGps;
     commit('Добавление опоры', () => {
       trip().p.push(p);
-      if (!d.prefs.lock) chosen = [];
+      chosen = [];
     });
     if (along) {
       along = false;
@@ -526,7 +535,7 @@ function lost() {
   notify('Нет GPS. Повторите поиск или выберите «По центру»');
 }
 function locate() {
-  if (moving) return notify('Перемещайте карту вручную');
+  if (moving || stickers.active()) return notify('Перемещайте карту вручную');
   if (fresh()) fix(...gps.ll, gps.r, gps.time);
   if (window.Field?.gps) return window.Field.gps();
   if (!navigator.geolocation || !isSecureContext) return lost();
@@ -536,54 +545,6 @@ function locate() {
       lost,
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     );
-}
-function templates() {
-  const sets = (d.prefs.sets ??= []);
-  const box = show(
-    'Наборы тегов',
-    '<label><input id="keep" type="checkbox">Сохранять выбор после добавления</label>' +
-      sets
-        .map(
-          (set, i) =>
-            '<div class="item"><button data-use="' +
-            i +
-            '">' +
-            set.map((k) => names[k]).join(' · ') +
-            '</button><button data-drop="' +
-            i +
-            '" class="danger">Убрать</button></div>',
-        )
-        .join('') +
-      (chosen.length
-        ? '<button class="primary">Запомнить выбор</button>'
-        : '<small>Выберите теги на панели, чтобы сохранить набор.</small>'),
-  );
-  $('keep').checked = !!d.prefs.lock;
-  $('keep').onchange = (e) => {
-    d.prefs.lock = e.target.checked;
-    store();
-  };
-  box.querySelectorAll('[data-use]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        changeTags([...sets[+b.dataset.use]]);
-        close();
-      }),
-  );
-  box.querySelectorAll('[data-drop]').forEach(
-    (b) =>
-      (b.onclick = () => {
-        sets.splice(+b.dataset.drop, 1);
-        store();
-        templates();
-      }),
-  );
-  if (chosen.length)
-    box.querySelector('.primary').onclick = () => {
-      if (!sets.some((s) => code(s) === code(chosen))) sets.push([...chosen]);
-      store();
-      templates();
-    };
 }
 function settings() {
   const root = show(
@@ -688,11 +649,22 @@ async function boot() {
     /* Use the saved view. */
   }
   map.setView(pos?.slice(0, 2) || [55.68, 37.27], pos?.[2] || 12);
+  stickers = createStickers({
+    ...api,
+    map,
+    prefs: d.prefs,
+    store,
+    refresh,
+    blocked: () => !!selected || routes.active(),
+    stopFollow: () => {
+      follow = auto = false;
+    },
+  });
   routes = createRoutes({
     ...api,
     map,
     refresh,
-    blocked: () => !!selected,
+    blocked: () => !!selected || stickers.active() || $('sheet').open,
     draft: () => d.draft,
     saveDraft: (value, persist = true) => {
       d.draft = value;
@@ -701,6 +673,9 @@ async function boot() {
   });
   records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
   initControls();
+  delete d.prefs.lock;
+  delete d.prefs.sets;
+  drawer = createPanel(map, d.prefs, store, panel);
   statusStore();
   if (!pos) fit();
   installBack();
@@ -741,7 +716,7 @@ async function boot() {
     notify,
     prefs: () => d.prefs,
     store,
-    canZoom: () => moving || (!auto && (!routes.active() || along)),
+    canZoom: () => !stickers.active() && (moving || (!auto && (!routes.active() || along))),
   });
   setInterval(() => {
     if (auto && !fresh()) status();

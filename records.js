@@ -327,7 +327,7 @@ export function createRecords({
     const q = panel(
       'Копии выездов',
       `
-      <small>В копии опоры, пути и вложения. Вся база включает корзину. Черновики не входят.</small>
+      <small>В копии опоры, пути, стикеры и вложения. Вся база включает корзину. Черновики не входят.</small>
       <select aria-label="Состав копии"><option value="all">Все папки</option><option value="current">Текущий выезд</option></select>
       <input type="password" autocomplete="new-password" placeholder="Пароль · от 12 символов" aria-label="Пароль для новой копии">
       <input type="password" autocomplete="new-password" placeholder="Повторите пароль" aria-label="Повтор пароля" data-repeat>
@@ -337,7 +337,7 @@ export function createRecords({
         <small>Файл содержит открытые рабочие данные. Не публикуйте его.</small>
         <button data-json>Скачать JSON</button>
         <button data-legacy>Старый JSON · только опоры</button>
-        <small>В старом формате нет маршрутов, вложений, комментариев и корзины.</small>
+        <small>В старом формате нет маршрутов, стикеров, вложений, комментариев и корзины.</small>
       </div></details>
       <b>Добавить папки из копии</b>
       <input type="file" aria-label="Файл копии" accept=".json,.mapka,application/json,application/octet-stream">

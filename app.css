@@ -42,7 +42,7 @@ body {
   display: grid;
   height: 100vh;
   height: 100dvh;
-  grid-template-rows: auto minmax(110px, 1fr) auto;
+  grid-template-rows: minmax(110px, 1fr) auto;
   font:
     15px/1.35 system-ui,
     sans-serif;
@@ -122,21 +122,26 @@ header {
   display: flex;
   gap: 5px;
   padding: max(6px, env(safe-area-inset-top)) 10px 6px;
-  background: #103640;
-  color: white;
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  pointer-events: none;
   align-items: center;
 }
 header button {
-  background: transparent;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   border: none;
-  padding: 6px;
-  color: white;
+  padding: 6px 10px;
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
 }
 header button:hover {
-  background: #ffffff1a;
+  background: var(--surface);
 }
 #folder {
-  flex: 1;
+  flex: 0 1 auto;
+  margin-right: auto;
   justify-content: flex-start;
   font-size: 16px;
 }
@@ -147,6 +152,8 @@ header button:hover {
 }
 #settings {
   padding: 4px;
+  background: transparent;
+  box-shadow: none;
   min-width: 42px;
 }
 #txt,
@@ -187,12 +194,12 @@ main {
 }
 .left {
   left: 12px;
-  top: 12px;
+  top: max(62px, calc(env(safe-area-inset-top) + 56px));
   flex-direction: column;
 }
 .right {
   right: 12px;
-  top: 12px;
+  top: max(62px, calc(env(safe-area-inset-top) + 56px));
   flex-direction: column;
 }
 .history {
@@ -586,9 +593,6 @@ dialog audio {
 #folder svg {
   width: 16px;
 }
-#templates {
-  max-width: 145px;
-}
 #actions:has(#move:not([hidden])) #apply {
   max-width: 56px;
 }
@@ -598,8 +602,8 @@ dialog audio {
 #routeActions button {
   padding-inline: 3px;
 }
-#tags button:first-child,
-#tags button:nth-child(9) {
+#tags #tag0,
+#tags #tag8 {
   font-size: 12px;
 }
 #panel #status {
@@ -635,4 +639,206 @@ dialog audio {
   .left #net {
     display: none;
   }
+}
+
+#panel {
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+}
+#panel .status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+  gap: 0;
+}
+#position {
+  justify-self: start;
+}
+#stored {
+  grid-column: 3;
+  justify-self: end;
+}
+#handle {
+  position: relative;
+  touch-action: none;
+  cursor: ns-resize;
+  user-select: none;
+  min-height: 32px;
+  align-self: stretch;
+}
+#handle:before {
+  content: '';
+  border-radius: 5px;
+  width: 44px;
+  height: 5px;
+  background: var(--sub);
+  opacity: 0.62;
+}
+#handle:after {
+  content: attr(data-extra);
+  white-space: nowrap;
+  position: absolute;
+  left: 100%;
+  font-size: 11px;
+}
+#tags [data-tag] {
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+#tags .pickup {
+  outline: 3px solid #12947c;
+  transform: scale(1.05);
+  z-index: 1;
+  box-shadow: var(--shadow);
+}
+#tags .drop {
+  outline: 3px dashed var(--accent);
+}
+#panel.compact {
+  gap: 0;
+  padding-top: 0;
+  overflow: visible;
+}
+.compact #handle {
+  grid-column: 2;
+}
+.compact #modes,
+.compact #actions,
+.compact #tagStatus,
+.compact #tags button:nth-child(n + 4):not(#apply),
+.compact:not(.write-error) #stored,
+.compact:has(#manual[aria-pressed='true']) #position {
+  display: none;
+}
+.compact #tags {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.compact #tags #apply {
+  margin: 0;
+  max-width: none;
+}
+#panel .status:has(#handle[hidden]) #position {
+  grid-column: 1/3;
+}
+.compact #apply:before {
+  display: none;
+}
+.compact #tags button {
+  min-height: 44px;
+}
+#panel #actions #apply {
+  margin-left: auto;
+}
+@media (min-width: 760px), (orientation: landscape) and (max-height: 515px) {
+  body {
+    grid-template-rows: 1fr;
+  }
+  main {
+    grid-column: 1/3;
+    grid-row: 1;
+  }
+  #panel {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: end;
+    max-height: calc(100dvh - 60px);
+    border-radius: 18px 18px 0 0;
+  }
+  header {
+    max-width: 380px;
+  }
+  body:not(:has(.compact)) main {
+    grid-column: 2;
+  }
+  body:not(:has(.compact)) .left,
+  body:not(:has(.compact)) .right {
+    top: 12px;
+  }
+  body:not(:has(.compact)) #panel {
+    align-self: stretch;
+    margin-top: max(56px, calc(env(safe-area-inset-top) + 52px));
+    border-radius: 0;
+  }
+  body:not(:has(.compact)) {
+    background: var(--soft);
+  }
+  body:has(.compact) .history {
+    bottom: 110px;
+  }
+  body:has(.compact) .leaflet-bottom.leaflet-left {
+    bottom: 92px;
+  }
+}
+@media (orientation: landscape) and (max-height: 515px) {
+  header {
+    width: min(48%, 350px);
+  }
+  body:has(.compact) .left {
+    left: 52%;
+    top: 10px;
+  }
+  body:has(.compact) .right {
+    top: 10px;
+  }
+}
+@media (max-width: 365px) {
+  #panel .status {
+    grid-template-columns: minmax(0, 1fr) 52px minmax(0, 1fr);
+  }
+  .status button {
+    font-size: 11px;
+  }
+}
+
+.sticker-pin,
+.sticker-sample,
+.sticker-option > span {
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  font-size: 21px;
+  overflow: hidden;
+}
+.sticker-pin,
+.sticker-option > span {
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: 0 1px 5px #112c3740;
+}
+.sticker-pin {
+  pointer-events: none;
+}
+.sticker-option > span,
+.sticker-option img,
+.sticker-pin img {
+  height: 32px;
+  width: 32px;
+  object-fit: contain;
+}
+.sticker-sample,
+.sticker-sample img {
+  font-size: 44px;
+  max-height: 64px;
+}
+#stickerPreview {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 600;
+  width: 36px;
+  height: 36px;
+  outline: 2px solid #197552;
+}
+#summary {
+  overflow-wrap: anywhere;
+}
+#stickers {
+  max-width: 145px;
+}
+#panel.compact #handle:after {
+  pointer-events: none;
+}
+#panel.compact .status:has(#stored.fail) #handle:after {
+  display: none;
 }

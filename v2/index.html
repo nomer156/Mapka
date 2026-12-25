@@ -37,6 +37,7 @@
         ><button id="minus" aria-label="Отдалить"></button><button id="fit" aria-label="Все опоры"></button>
       </div>
       <div id="cross"></div>
+      <div id="stickerPreview" class="sticker-pin" hidden></div>
       <div id="lens"></div>
       <div class="tools history">
         <button id="undo" aria-label="Отменить"></button><button id="redo" aria-label="Повторить"></button>
@@ -44,7 +45,11 @@
       <div id="toast" role="status" hidden></div>
     </main>
     <section id="panel" aria-label="Инструменты выезда">
-      <div class="status"><button id="position">По центру</button><button id="stored">Загрузка…</button></div>
+      <div class="status">
+        <button id="position">По центру</button>
+        <button id="handle" aria-label="Свернуть панель" aria-controls="tags" aria-expanded="true"></button>
+        <button id="stored">Загрузка…</button>
+      </div>
       <div id="modes" class="row">
         <button id="manual">По центру</button><button id="gps">GPS</button><button id="route">Путь</button>
       </div>
@@ -53,9 +58,8 @@
       </div>
       <div id="tags"></div>
       <div class="row" id="actions">
-        <button id="templates">Наборы</button><button id="reset">Сброс</button>
+        <button id="stickers">Стикеры</button><button id="reset">Сброс</button>
         <button class="danger" id="remove" hidden aria-label="Удалить опору"></button>
-        <button id="notes" hidden aria-label="Заметки и фото"></button>
         <button id="move" hidden>Переместить</button>
         <button id="apply" class="primary" disabled>Добавить</button>
       </div>

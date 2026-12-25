@@ -1,7 +1,7 @@
 // Install all dependencies as one revision. Never prefetch or store external tiles.
 const root = new URL(self.registration.scope);
 const prefix = 'mapka-v2:' + root.pathname + ':';
-const version = prefix + 'rc3';
+const version = prefix + 'panel-1';
 const files = [
   'index.html',
   'manifest.webmanifest',
@@ -22,7 +22,8 @@ const files = [
   'storage.js',
   'field.js',
   'records.js',
-  'notes.js',
+  'panel.js',
+  'stickers.js',
   'outbox.js',
 ];
 const paths = new Set(files.map((path) => new URL(path, root).pathname));
