@@ -21,7 +21,10 @@ const paths = {
   redo: 'm15 5 6 6-6 6m5-6H10q-7 0-7 8',
   close: 'm6 6 12 12M6 18 18 6',
   remove: 'M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7',
-  stickers: 'M20 13V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h7l7-7Zm0 0h-4a3 3 0 0 0-3 3v4M8 9h.1M14 9h.1M8 13q1 1 2 1',
+  stickers:
+    'M20 13V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h7l7-7Zm0 0h-4a3 3 0 0 0-3 3v4M8 9h.1M14 9h.1M8 13q1 1 2 1',
+  unlockTags:
+    'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm2 0V7a4 4 0 1 1 8 0v3m-4 4v3',
   check: 'm4 12 5 5 11-11',
 };
 export const icon = (name) =>
