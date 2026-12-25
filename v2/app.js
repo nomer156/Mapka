@@ -701,6 +701,7 @@ async function boot() {
   });
   records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
   initControls();
+  statusStore();
   if (!pos) fit();
   installBack();
   refresh();
