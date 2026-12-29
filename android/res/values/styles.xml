@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://nomer156.github.io\"}}]</string>
     <style name="FieldTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#103640</item>
         <item name="android:colorAccent">#BAFA77</item>

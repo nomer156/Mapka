@@ -36,12 +36,23 @@ Copy-Item -LiteralPath "$root\icon-192.png" -Destination "$work\res\drawable-nod
 Copy-Item -LiteralPath "$PSScriptRoot\res\values" -Destination "$work\res" -Recurse
 Push-Location -LiteralPath $work
 try {
+    # Only the AndroidX Browser Binder protocol is needed by this SDK-only build.
+    $aar = Join-Path $root '.codex\browser-1.8.0.aar'
+    if (!(Test-Path -LiteralPath $aar)) {
+        Invoke-WebRequest 'https://dl.google.com/dl/android/maven2/androidx/browser/browser/1.8.0/browser-1.8.0.aar' -OutFile $aar
+    }
+    if ((Get-FileHash $aar).Hash -ne '2D6167B33BF6A064C37501501543702349E850AC62C732D1EFA4E71063675456') { throw 'AndroidX Browser checksum mismatch' }
+    Invoke-MapkaBuildTool "$javaBin\jar.exe" @('xf',$aar,'classes.jar')
+    Invoke-MapkaBuildTool "$javaBin\jar.exe" @('xf','classes.jar','android/support/customtabs')
+    Invoke-MapkaBuildTool "$javaBin\jar.exe" @('cf','binder.jar','android/support/customtabs')
     Invoke-MapkaBuildTool "$tools\aapt2.exe" @('compile','--dir','res','-o','res.zip')
     Invoke-MapkaBuildTool "$tools\aapt2.exe" @('link','-o','unsigned.apk','-I',$platform,'--manifest',$manifest,'res.zip')
-    Invoke-MapkaBuildTool "$javaBin\javac.exe" @('-encoding','UTF-8','--release','8','-classpath',$platform,'-d','classes',"$PSScriptRoot\src\FieldActivity.java")
+    Invoke-MapkaBuildTool "$javaBin\javac.exe" @('-encoding','UTF-8','--release','8','-classpath',"$platform;binder.jar",'-d','classes',"$PSScriptRoot\src\FieldActivity.java")
     Invoke-MapkaBuildTool "$javaBin\jar.exe" @('cf','app.jar','-C','classes','.')
-    Invoke-MapkaBuildTool "$javaBin\java.exe" @('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','26','--lib',$platform,'--output','.', 'app.jar')
+    Invoke-MapkaBuildTool "$javaBin\java.exe" @('-cp',"$tools\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','26','--lib',$platform,'--output','.', 'app.jar','binder.jar')
     Invoke-MapkaBuildTool "$javaBin\jar.exe" @('uf','unsigned.apk','classes.dex')
+    Copy-Item -LiteralPath "$PSScriptRoot\AndroidX-LICENSE" -Destination 'AndroidX-LICENSE'
+    Invoke-MapkaBuildTool "$javaBin\jar.exe" @('uf','unsigned.apk','AndroidX-LICENSE')
     Invoke-MapkaBuildTool "$tools\zipalign.exe" @('-p','4','unsigned.apk','aligned.apk')
 
     # A missing key must not silently change the identity of an existing release.
