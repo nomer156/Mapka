@@ -375,6 +375,22 @@ main {
 #actions button {
   padding-inline: 7px;
 }
+#actions #customPole {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-recent] button {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  #panel #actions button {
+    padding-inline: 3px;
+    font-size: 13px;
+  }
+}
 #actions .iconOnly,
 #cancel,
 #close {

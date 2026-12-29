@@ -4,7 +4,7 @@ import { backup, restore, backupLegacy } from './storage.js';
 
 const lower = (s) => s.trim().toLocaleLowerCase('ru');
 const hasTag = (p, i) => (i ? p.t.includes(tags[i]) : p.t === '1' || p.t.startsWith('1/'));
-const description = (p) => names.filter((_, i) => hasTag(p, i)).join(' · ');
+const description = (p) => [p.custom, ...names.filter((_, i) => hasTag(p, i))].filter(Boolean).join(' · ');
 const summary = (t) => 'Опор: ' + t.p.length + ' · Путей: ' + t.routes.length;
 const fileName = (name) => name.replace(/[^а-яА-ЯёЁa-zA-Z0-9 _-]/g, '_').slice(0, 100);
 const formatDate = (ms) =>
@@ -22,6 +22,7 @@ export function createRecords({
   fit,
   reset,
   routeLength,
+  team,
 }) {
   const active = () => get().trips.filter((t) => !t.deleted);
   const taken = (name, except) => get().trips.some((t) => t !== except && lower(t.name) === lower(name));
@@ -35,7 +36,8 @@ export function createRecords({
     reset();
   }
   function newTrip(name) {
-    const t = { id: crypto.randomUUID(), name, p: [], routes: [] };
+    const t = { id: crypto.randomUUID(), name, p: [], routes: [], createdAt: new Date().toISOString() };
+    team.created(t);
     get().trips.push(t);
     open(t);
   }
@@ -45,11 +47,12 @@ export function createRecords({
       `
       <input placeholder="Населённый пункт или дата" aria-label="Название" maxlength="120">
       <button class="primary">${t ? 'Сохранить' : 'Создать'}</button>
-      ${t ? '<button class="danger">В корзину</button>' : ''}
+      ${t ? '<button data-share>' + esc(team.label(t)) + '</button><button class="danger">В корзину</button>' : ''}
       <button data-back>К папкам</button>`,
     );
     const input = q('input');
     input.value = t?.name || '';
+    if (t) q('[data-share]').onclick = () => team.share(t);
     q('[data-back]').onclick = folders;
     q('.primary').onclick = () => {
       const name = input.value.trim();
@@ -147,7 +150,7 @@ export function createRecords({
       <div class="row"><button data-fit>Все на карте</button><button data-stats>Статистика</button></div>
       <input type="search" placeholder="Поиск по тегам, автору, заметкам" aria-label="Поиск опор">
       <details><summary>Отбор</summary><div class="stack">
-        <select aria-label="Тег"><option value="">Любой тег</option>${names.map((n, i) => '<option value="' + i + '">' + esc(n) + '</option>').join('')}</select>
+        <select aria-label="Тег"><option value="">Любой тег</option><option value="custom">Своё название</option>${names.map((n, i) => '<option value="' + i + '">' + esc(n) + '</option>').join('')}</select>
         <label>Дата<input type="date"></label><label>Автор<input data-author></label>
         <label><input type="checkbox" data-free>Без проходимости</label>
         <button data-reset>Сбросить условия</button></div></details>
@@ -205,7 +208,7 @@ export function createRecords({
       matches = t.p.filter(
         (p) =>
           (!free || !linked.has(p.id)) &&
-          (tag === '' || hasTag(p, +tag)) &&
+          (tag === '' || (tag === 'custom' ? p.custom : hasTag(p, +tag))) &&
           (!date || (p.at && p.at >= start && p.at < end)) &&
           (!author || lower(p.author || '').includes(author)) &&
           (!search || lower([description(p), p.t, p.note, p.author].join(' ')).includes(search)),
@@ -254,6 +257,7 @@ export function createRecords({
       <span>Длина всех путей · ${total.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} м</span>
       <small>Общие пролёты учитываются для каждого пути. У опоры может быть несколько тегов.</small>
       ${names.map((name, i) => '<div>' + esc(name) + ' · <b>' + t.p.filter((p) => hasTag(p, i)).length + '</b></div>').join('')}
+      <div>Своё название · <b>${t.p.filter((p) => p.custom).length}</b></div>
       <button>К списку опор</button>`,
     );
     q('button').onclick = list;
@@ -339,7 +343,7 @@ export function createRecords({
         <small>Файл содержит открытые рабочие данные. Не публикуйте его.</small>
         <button data-json>Скачать JSON</button>
         <button data-legacy>Старый JSON · только опоры</button>
-        <small>В старом формате нет маршрутов, стикеров, вложений, комментариев и корзины.</small>
+        <small>В старом формате нет маршрутов, стикеров, вложений, комментариев и корзины. Для опор со своим названием нужна полная копия.</small>
       </div></details>
       <b>Добавить папки из копии</b>
       <input type="file" aria-label="Файл копии" accept=".json,.mapka,application/json,application/octet-stream">
@@ -347,7 +351,7 @@ export function createRecords({
       <button data-restore>Проверить копию</button>`,
     );
     q('[data-queue]').onclick = outbox;
-    q('[type=file]').onchange = e => {
+    q('[type=file]').onchange = (e) => {
       const field = q('[data-key]');
       field.value = '';
       field.hidden = !/\.mapka$/i.test(e.target.files[0]?.name || '');
@@ -400,7 +404,7 @@ export function createRecords({
       const file = q('[type=file]').files[0];
       if (!file) return notify('Укажите файл .json или .mapka');
       const key = q('[data-key]');
-      if (key.hidden && await file.slice(0, 11).text() === 'MAPKA2-AES1') {
+      if (key.hidden && (await file.slice(0, 11).text()) === 'MAPKA2-AES1') {
         key.hidden = false;
         key.focus();
         return notify('Для восстановления нужен пароль этого файла.');

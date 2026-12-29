@@ -1,3 +1,4 @@
+import { createYandex } from './yandex.js';
 import { initOffline } from './offline.js';
 export async function setupMaps({ map, show, close, notify, prefs, store, canZoom }) {
   const $ = (id) => document.getElementById(id);
@@ -14,8 +15,23 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   const sat = esri('World_Imagery', 19, 2, 'Esri · Maxar · Earthstar Geographics · GIS Community');
   const labels = esri('Reference/World_Boundaries_and_Places', 16, 4, 'Esri');
   const roads = esri('Reference/World_Transportation', 18, 3, 'Esri · HERE');
-  const names = ['Схема', 'Спутник', 'Гибрид', 'Район', 'Сравнение'];
-  const layers = [[osm], [sat], [sat, roads, labels], [], [osm, sat]];
+  const yandex = createYandex({
+    map,
+    show,
+    notify,
+    activate: () => use(5),
+    remove: () => {
+      if (current === 5 || prefs().layer === 5) {
+        prefs().layer = 0;
+        store();
+        if (current === 5) use(0, false);
+      }
+      close();
+      notify('Ключ удалён с устройства');
+    },
+  });
+  const names = ['Схема', 'Спутник', 'Гибрид', 'Район', 'Сравнение', 'Яндекс'];
+  const layers = [[osm], [sat], [sat, roads, labels], [], [osm, sat], [yandex.layer]];
   let current = -1,
     errors = 0,
     success = false,
@@ -32,12 +48,23 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
     if (current !== 4) return;
     const container = sat.getContainer();
     if (!container) return;
-    const view = map.getContainer().getBoundingClientRect();
-    const x = view.left + (view.width * slider.value) / 100 - container.getBoundingClientRect().left;
-    container.style.clipPath = 'polygon(' + x + 'px -9999px,9999px -9999px,9999px 9999px,' + x + 'px 9999px)';
+    const view = map.getContainer().parentElement.getBoundingClientRect();
+    const x = view.left + (view.width * slider.value) / 100;
+    // Keep the divider vertical even when the image tiles are rotated.
+    const corners = [
+      [x, view.top],
+      [view.right, view.top],
+      [view.right, view.bottom],
+      [x, view.bottom],
+    ];
+    const points = corners.map(([clientX, clientY]) => {
+      const p = map.mouseEventToLayerPoint({ clientX, clientY });
+      return p.x + 'px ' + p.y + 'px';
+    });
+    container.style.clipPath = 'polygon(' + points.join(',') + ')';
   }
   slider.oninput = split;
-  map.on('move zoomend resize', split);
+  map.on('move zoomend resize rotate', split);
   function status() {
     $('net').textContent =
       current === 3
@@ -52,13 +79,17 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
     $('layers').textContent = names[current];
   }
   function use(n, remember = true) {
+    if (n === 5 && !yandex.ready()) {
+      if (remember) return yandex.configure();
+      n = 0;
+    }
     if (n === 3 && !offline?.available()) return offline?.open();
     if (n === current && n !== 3) {
       if (remember) close();
       return;
     }
     clearTimeout(timer);
-    for (const l of [osm, sat, labels, roads]) if (map.hasLayer(l)) map.removeLayer(l);
+    for (const l of [osm, sat, labels, roads, yandex.layer]) if (map.hasLayer(l)) map.removeLayer(l);
     if (current === 3) offline?.disable();
     current = n;
     if (n === 3 && !offline.enable()) current = 0;
@@ -77,16 +108,17 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   }
   function fallback() {
     if (success || !errors || current === 3) return;
+    const reason = current === 5 ? 'Яндекс недоступен. Проверьте сеть и ключ.' : 'Подложка недоступна.';
     if (offline?.available()) {
       auto = true;
       use(3, false);
-      notify('Подложка недоступна. Открыт сохранённый район');
+      notify(reason + ' Открыт сохранённый район');
     } else if (current !== 0) {
       use(0, false);
-      notify('Снимок недоступен. Открыта схема');
+      notify(reason + ' Открыта схема');
     } else notify('Карта не загрузилась. Сбор опор доступен');
   }
-  for (const tile of [osm, sat]) {
+  for (const tile of [osm, sat, yandex.layer]) {
     tile.on('tileload', () => {
       if (map.hasLayer(tile)) {
         success = true;
@@ -125,8 +157,10 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
             : '<button data-base="' + i + '" aria-pressed="' + (i === current) + '">' + label + '</button>',
         )
         .join('') +
-        '<small>Схема — OpenStreetMap. Спутник и подписи — Esri. Дата съёмки зависит от участка. Сравнение разделяет схему и снимок.</small>',
+        (yandex.ready() ? '<button id="yaSettings">Изменить ключ Яндекса</button>' : '') +
+        '<small>Яндекс — онлайн-схема через Tiles API. Схема — OpenStreetMap. Спутник и подписи — Esri. Дата съёмки зависит от участка. Сравнение разделяет схему и снимок.</small>',
     );
+    if (yandex.ready()) root.querySelector('#yaSettings').onclick = yandex.configure;
     root.querySelectorAll('[data-base]').forEach((b) => (b.onclick = () => use(+b.dataset.base)));
   };
   function network() {
@@ -148,12 +182,14 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   const first = prefs().layer || 0;
   use(first === 3 && !offline?.available() ? 0 : first, false);
   if (!navigator.onLine) network();
-  installLens(map, canZoom);
+  installLens(map, canZoom, () =>
+    current === 4 ? { sat: sat.getContainer(), split: slider.value / 100 } : null,
+  );
   return offline;
 }
 
 // Magnify already rendered layers only. No extra network requests or pixel readback.
-function installLens(map, canZoom) {
+function installLens(map, canZoom, comparison) {
   const root = map.getContainer(),
     lens = document.getElementById('lens');
   let timer,
@@ -165,12 +201,15 @@ function installLens(map, canZoom) {
   function draw() {
     frame = 0;
     if (!visible) return;
-    const rect = root.getBoundingClientRect(),
+    const rect = root.parentElement.getBoundingClientRect(),
       size = Math.min(142, rect.height * 0.66);
     lens.style.width = lens.style.height = size + 'px';
     lens.style.top = Math.max(size / 2 + 5, rect.height / 2 - 115) + 'px';
     lens.style.left = (rect.height < 350 ? rect.width - size / 2 - 12 : rect.width / 2) + 'px';
     const pane = map.getPane('mapPane');
+    const bearing = root.style.getPropertyValue('--map-bearing') || '0deg';
+    const split = comparison();
+    let satellite;
     const clip = document.createElement('div');
     clip.style.cssText = 'position:absolute;inset:0;background:#e4ebe9;transform:scale(' + scale + ')';
     const centerX = rect.left + rect.width / 2,
@@ -184,17 +223,27 @@ function installLens(map, canZoom) {
         continue;
       const clone = el.cloneNode(true);
       if (el.tagName === 'CANVAS') clone.getContext('2d').drawImage(el, 0, 0);
-      clone.style.cssText =
-        'position:absolute;max-width:none;left:' +
-        (b.left - centerX + size / 2 - 4) +
-        'px;top:' +
-        (b.top - centerY + size / 2 - 4) +
-        'px;width:' +
-        b.width +
-        'px;height:' +
-        b.height +
-        'px';
-      clip.append(clone);
+      // A rotated DOMRect is the bounding box, not the original texture size.
+      const left = b.left + b.width / 2 - centerX + size / 2 - 4;
+      const top = b.top + b.height / 2 - centerY + size / 2 - 4;
+      Object.assign(clone.style, {
+        position: 'absolute',
+        maxWidth: 'none',
+        left: left + 'px',
+        top: top + 'px',
+        width: el.clientWidth + 'px',
+        height: el.clientHeight + 'px',
+        transform: 'translate(-50%, -50%) rotate(' + bearing + ')',
+      });
+      if (split?.sat?.contains(el)) {
+        if (!satellite) {
+          satellite = document.createElement('div');
+          const start = size / 2 - 4 + (split.split - 0.5) * rect.width;
+          satellite.style.cssText = 'position:absolute;inset:0;clip-path:inset(0 0 0 ' + start + 'px)';
+          clip.append(satellite);
+        }
+        satellite.append(clone);
+      } else clip.append(clone);
     }
     lens.replaceChildren(clip);
   }

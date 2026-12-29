@@ -47,10 +47,15 @@ export function code(chosen) {
 }
 export function color(t) {
   const ids = decode(t);
-  return colors[[5, 6, 7, 8, 9, 1, 3, 4, 2, 10, 0].find((k) => ids.includes(k))];
+  return colors[[5, 6, 7, 8, 9, 1, 3, 4, 2, 10, 0].find((k) => ids.includes(k))] ?? '#176679';
 }
 export function txt(points) {
-  return points.map((p) => [p.t, ...xy(p)].join(';') + '\r\n').join('');
+  return points
+    .map((p) => {
+      const label = [p.custom, p.t].filter(Boolean).join('/');
+      return [label, ...xy(p)].join(';') + '\r\n';
+    })
+    .join('');
 }
 export function download(filename, blob) {
   const a = document.createElement('a');
