@@ -1,10 +1,20 @@
 // The standard Yandex projection is ellipsoidal. All Mapka layers use EPSG:3857.
-const endpoint = 'https://mapka-tiles.ablehorse65536.chatgpt.site/map/';
+const endpoint = 'https://tiles.api-maps.yandex.ru/v1/tiles/';
+// Public browser key for Yandex Tiles API. Restrict its use to the Pages domain.
+const key = 'c9c622c2-b8c5-4909-aa63-30e4c7364be1';
 export function createYandex({ map }) {
-  // Remove only the obsolete client key, never data from the field database.
-  try {
-    localStorage.removeItem('Mapka.Yandex.Tiles');
-  } catch {}
+  function tileUrl({ x, y, z }) {
+    const params = new URLSearchParams({
+      lang: 'ru_RU',
+      l: 'map',
+      projection: 'web_mercator',
+      x,
+      y,
+      z,
+      apikey: key,
+    });
+    return endpoint + '?' + params;
+  }
   const logo = document.createElement('a');
   logo.href = 'https://yandex.ru/maps/';
   logo.className = 'yandex-logo';
@@ -23,13 +33,12 @@ export function createYandex({ map }) {
     const [image, coords] = job;
     queue.delete(image);
     image.expiry = setTimeout(() => image.fail?.(), 8500);
-    image.src = endpoint + coords.z + '/' + coords.x + '/' + coords.y + '.png';
+    image.src = tileUrl(coords);
     timer = setTimeout(next, 50);
   }
   layer.createTile = function (coords, done) {
     const image = new Image();
     image.alt = '';
-    image.crossOrigin = 'anonymous';
     image.referrerPolicy = 'strict-origin';
     function finish(error) {
       clearTimeout(image.expiry);
@@ -38,15 +47,7 @@ export function createYandex({ map }) {
     }
     image.onload = () => finish(null);
     image.fail = () => finish(new Error('Ошибка загрузки Яндекс Карт'));
-    image.onerror = () => {
-      // A stale intermediary may return a valid image without CORS headers.
-      if (image.crossOrigin === 'anonymous') {
-        image.removeAttribute('crossorigin');
-        image.src = endpoint + coords.z + '/' + coords.x + '/' + coords.y + '.png';
-        return;
-      }
-      image.fail();
-    };
+    image.onerror = image.fail;
     queue.set(image, coords);
     if (!timer) next();
     return image;
