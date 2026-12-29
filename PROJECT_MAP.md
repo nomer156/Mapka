@@ -1,9 +1,10 @@
-# Карта кода Mapka 2.1
+# Карта кода Mapka 2.2
 
 | Зона | Файлы | Точки входа |
 |---|---|---|
 | Вращение и компас | rotation.js, rotation.css | installRotation |
 | Боковое смещение GPS | highway.js, highway.css | createHighway, fix, position |
+| База устройств | server/mapka.py, server/mapka.service, server/location.conf | invite, serve, revoke, handle_api |
 | Командные слои | team.js, team.css | createTeam, changed, share |
 | Яндекс | yandex.js, yandex.css, maps.js | setupMaps |
 | Android | android/src/FieldActivity.java, android/build.ps1 | onCreate, checkRelease |

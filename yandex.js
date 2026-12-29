@@ -13,6 +13,15 @@ export function createYandex({ map, show, notify, activate, remove }) {
   } catch {
     // Browsers can disable localStorage while still allowing map use.
   }
+  // Keys delivered to paired devices remain browser-visible. Never include them in exports.
+  window.addEventListener('mapka-tiles', ({ detail }) => {
+    if (!valid(detail) || detail === key) return;
+    try {
+      if (valid(localStorage.getItem(storageKey))) return;
+    } catch {}
+    key = detail;
+    if (map.hasLayer(layer)) layer.redraw();
+  });
   const logo = document.createElement('a');
   logo.href = 'https://yandex.ru/maps/';
   logo.className = 'yandex-logo';

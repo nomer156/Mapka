@@ -1,6 +1,11 @@
 // Team snapshots are a separate Leaflet layer. Never import network data into local trips.
 const utf8 = new TextEncoder();
-const marker = 'mapka-v1.key';
+const deviceKey = 'Mapka.device.v1';
+const endpoint = document.querySelector('meta[name="mapka-api"]')?.content || '/mapka-api/';
+const decode = (text) =>
+  Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+let invitation = /^#join=([A-Za-z0-9_-]{43})[.]([A-Za-z0-9_-]{43})$/.exec(location.hash);
+if (invitation) history.replaceState(history.state, '', location.pathname + location.search);
 const maxBytes = 12 * 1024 * 1024;
 const date = (ms) => (ms ? new Date(ms).toLocaleString('ru-RU') : 'неизвестна');
 class TeamError extends Error {}
@@ -8,17 +13,7 @@ function check(ok, message = 'Повреждён файл команды') {
   if (!ok) throw new TeamError(message);
 }
 function errorText(e) {
-  return e instanceof TeamError ? e.message : 'Нет связи с GitHub. Локальная работа доступна';
-}
-async function makeKey(password, repo) {
-  const base = await crypto.subtle.importKey('raw', utf8.encode(password), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: utf8.encode('Mapka team v1/' + repo) },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
+  return e instanceof TeamError ? e.message : 'Нет связи с сервером команды. Локальная работа доступна';
 }
 async function seal(key, path, plain) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -34,7 +29,7 @@ async function seal(key, path, plain) {
 }
 async function readFile(s, file) {
   check(file.size <= maxBytes);
-  const bytes = new Uint8Array(await request(s, '/git/blobs/' + file.sha, null, true));
+  const bytes = decode(await request(s, 'snapshot/' + file.sha));
   try {
     const buffer = await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: utf8.encode(file.name) },
@@ -43,56 +38,45 @@ async function readFile(s, file) {
     );
     return new TextDecoder().decode(buffer);
   } catch {
-    throw new TeamError('Проверьте пароль команды и целостность файла');
+    throw new TeamError('Не удалось расшифровать данные команды');
   }
 }
-async function request(s, path, body, raw = false) {
+async function request(s, path, body) {
   const deadline = new AbortController();
   const abort = () => deadline.abort();
   if (s.controller.signal.aborted) abort();
   s.controller.signal.addEventListener('abort', abort);
   const timer = setTimeout(abort, 30000);
   try {
-    const res = await fetch(
-      'https://api.github.com' + (path === '/user' ? path : '/repos/' + s.repo + path),
-      {
-        method: body ? 'PUT' : 'GET',
-        cache: 'no-store',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        signal: deadline.signal,
-        headers: {
-          Authorization: 'Bearer ' + s.token,
-          Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: body ? JSON.stringify(body) : undefined,
+    const res = await fetch(endpoint + path, {
+      method: body ? 'PUT' : path === 'join' ? 'POST' : 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      signal: deadline.signal,
+      credentials: 'omit',
+      headers: {
+        Authorization: 'Bearer ' + s.token,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
-    );
+      body: body ? JSON.stringify(body) : undefined,
+    });
     check(
       res.ok,
-      res.status === 409 || res.status === 422
-        ? 'Конфликт версий. Сверьте файл на GitHub'
-        : res.status === 403
-          ? 'Проверьте права Contents и лимиты GitHub'
-          : res.status === 404 || res.status === 401
-            ? 'Проверьте имя владельца, токен и доступ к Mapka-Data'
-            : 'Ошибка GitHub ' + res.status,
+      res.status === 409
+        ? 'Конфликт версий. Отправка приостановлена'
+        : res.status === 401
+          ? 'Нет доступа. Запросите новое приглашение'
+          : 'Сервер команды недоступен',
     );
-    return await (raw ? res.arrayBuffer() : res.json());
+    return await res.json();
   } finally {
     clearTimeout(timer);
     s.controller.signal.removeEventListener('abort', abort);
   }
 }
 async function put(s, name, plain, sha) {
-  const content = await seal(s.key, name, plain);
-  const result = await request(s, '/contents/' + name, {
-    message: 'Update encrypted snapshot',
-    content,
-    sha,
-  });
-  return result.content.sha;
+  return request(s, 'mine', { content: await seal(s.key, name, plain), version: sha });
 }
 function snapshot(s, d) {
   const trips = [];
@@ -264,7 +248,6 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
   const overlay = createOverlay(map, show, close, escape, blocked);
   let session,
     timer,
-    connecting,
     message = '';
   function status(text) {
     message = text;
@@ -273,9 +256,9 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
   }
   function disconnect() {
     clearTimeout(timer);
-    connecting?.controller.abort();
+
     session?.controller.abort();
-    connecting = session = null;
+    session = null;
     overlay.update(new Map());
     status('');
   }
@@ -295,39 +278,31 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
       schedule(1600);
     }
   }
-  async function sync(s, initial = false) {
+  async function sync(s) {
     if (!s || s.busy) return;
     s.busy = true;
     s.queued = false;
-    const live = () => (initial ? connecting === s : session === s);
+    const live = () => session === s;
     try {
-      if (!initial && (!navigator.onLine || document.hidden)) return;
-      const info = await request(s, '');
-      check(info.private === true, 'Нужен закрытый репозиторий Mapka-Data');
-      const listing = await request(s, '/contents');
-      check(Array.isArray(listing) && listing.length < 1000, 'Проверьте размер каталога на GitHub');
-      const files = listing.filter((f) => /^field-\d+-[a-f0-9-]{36}\.bin$/.test(f.name) && f.type === 'file');
-      const anchor = listing.find((f) => f.name === marker);
-      if (!anchor) {
-        check(
-          initial && !files.length && !s.profile.sha,
-          'Нет файла проверки пароля. Обратитесь к владельцу',
-        );
-        s.anchor = await put(s, marker, marker);
-      } else if (anchor.sha !== s.anchor) {
-        check((await readFile(s, anchor)) === marker);
-        s.anchor = anchor.sha;
+      if (!navigator.onLine || document.hidden) return;
+      const index = await request(s, 'index');
+      if (!live()) return;
+      check(Array.isArray(index.files));
+      if (index.tiles && index.tiles !== s.tiles) {
+        s.tiles = index.tiles;
+        window.dispatchEvent(new CustomEvent('mapka-tiles', { detail: index.tiles }));
       }
+      const files = index.files.map((f) => ({ name: 'device-' + f.id, sha: f.version, size: f.size }));
       let dirty = false;
       for (const f of files) {
         if (f.name === s.name) {
-          if (initial || f.sha !== s.profile.sha) {
+          if (s.plain === undefined || f.sha !== s.profile.sha) {
             const remote = await readFile(s, f);
-            if (!initial && remote !== s.pending) continue;
+            if (f.sha !== s.profile.sha && remote !== s.pending) continue;
             s.plain = remote;
             if (s.plain === s.pending && f.sha !== s.profile.sha) {
               s.profile.sha = f.sha;
-              if (!initial && live()) store();
+              if (live()) store();
             }
           }
           continue;
@@ -346,14 +321,14 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
       if (dirty) {
         overlay.update(s.files);
         const list = document.querySelector('[data-peers]');
-        if (!initial && list) {
+        if (list) {
           list.replaceChildren();
           overlay.list(list);
         }
       }
       const sha = files.find((f) => f.name === s.name)?.sha;
-      check(sha === s.profile.sha, 'Версия на GitHub изменилась. Отправка остановлена для защиты данных');
-      if (!initial && s.pending !== s.plain && (sha || JSON.parse(s.pending).trips.length)) {
+      check(sha === s.profile.sha, 'Версия на сервере изменилась. Отправка остановлена для защиты данных');
+      if (s.pending !== s.plain && (sha || JSON.parse(s.pending).trips.length)) {
         const next = s.pending;
         const uploaded = await put(s, s.name, next, sha);
         if (!live()) return;
@@ -361,25 +336,28 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
         s.profile.sha = uploaded;
         store();
       }
-      if (!initial) {
-        status(
-          'Проверено ' +
-            new Date().toLocaleTimeString('ru-RU') +
-            ' · папок в доступе ' +
-            JSON.parse(s.plain || '{"trips":[]}').trips.length,
-        );
-        s.failure = '';
-      }
+      status(
+        'Проверено ' +
+          new Date().toLocaleTimeString('ru-RU') +
+          ' · папок в доступе ' +
+          JSON.parse(s.plain || '{"trips":[]}').trips.length,
+      );
+      s.failure = '';
     } catch (e) {
-      if (initial) throw e;
       if (!live()) return;
+      if (e instanceof TeamError && e.message.startsWith('Нет доступа')) {
+        localStorage.removeItem(deviceKey);
+        disconnect();
+        notify(e.message);
+        return;
+      }
       const msg = errorText(e);
       if (msg !== s.failure) notify(msg);
       status(msg);
       s.failure = msg;
     } finally {
       s.busy = false;
-      if (!initial && live())
+      if (live())
         schedule(
           s.failure
             ? 30000
@@ -399,12 +377,12 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
     return session?.profile.shares[t.id] ? 'Закрыть доступ' : 'Поделиться';
   }
   function share(t) {
-    if (!session) return open(t);
+    if (!session) return open();
     const shares = session.profile.shares;
     const stop = !!shares[t.id];
     const box = show(
       label(t),
-      `<section class="team stack"><b>${escape(t.name)}</b><p>${stop ? 'Папка исчезнет с карты команды после синхронизации. История GitHub сохранится.' : 'Команда увидит название, автора, опоры, видимые пути и стикеры. Фото, аудио и заметки останутся на устройстве.'}</p><button class="primary">${label(t)}</button></section>`,
+      `<section class="team stack"><b>${escape(t.name)}</b><p>${stop ? 'Папка исчезнет с карты команды после синхронизации.' : 'Команда увидит название, автора, опоры, видимые пути и стикеры. Фото, аудио и заметки останутся на устройстве.'}</p><button class="primary">${label(t)}</button></section>`,
     );
     box.querySelector('button').onclick = () => {
       if (!session || !data().trips.includes(t)) return close();
@@ -415,17 +393,17 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
       notify('Проверьте отправку в разделе «Команда»');
     };
   }
-  function open(target) {
+  function open() {
     if (session) {
       const s = session;
       const root = show(
         'Команда',
         `<section class="team stack">
- <b>${escape(s.profile.author)} · ${escape(s.login)}</b><small>${escape(s.repo)}</small>
+ <b>${escape(s.profile.author)}</b><small>${escape(s.repo)}</small>
  <span id="teamState" role="status">${escape(message)}</span>
  <label><input type="checkbox" ${s.profile.auto ? 'checked' : ''}> Делиться новыми выездами</label>
  <div class="row"><button class="primary">Обновить</button><button>Отключиться</button></div>
- <small>Настройки доступа к отдельным выездам — в «Папки выездов → Изменить». Отключение остановит обмен. Уже отправленные папки останутся на GitHub.</small>
+ <small>Настройки доступа к отдельным выездам — в «Папки выездов → Изменить». Отключение остановит обмен. Уже отправленные папки останутся на сервере.</small>
  <b>Выезды коллег</b><div class="stack" data-peers></div></section>`,
       );
       root.querySelector('input').onchange = (e) => {
@@ -437,85 +415,60 @@ export function createTeam({ map, show, close, notify, escape, data, store, bloc
         sync(s);
       };
       root.querySelector('button:last-child').onclick = () => {
+        if (!confirm('Отключить устройство? Для повторного подключения понадобится новая ссылка.')) return;
+        localStorage.removeItem(deviceKey);
         disconnect();
         close();
       };
       overlay.list(root.querySelector('[data-peers]'));
       return;
     }
-    const root = show(
+    show(
       'Команда',
-      `<section class="team stack">
- <small>Закрытый репозиторий Mapka-Data. Токен и пароль действуют в этой вкладке до отключения или перезагрузки.</small>
- <label>Имя проектировщика<input maxlength="80" data-author></label>
- <label>Владелец Mapka-Data<input autocomplete="off" data-owner></label>
- <label>Личный токен GitHub<input type="password" autocomplete="off" data-token></label>
- <label>Общий пароль команды<input type="password" autocomplete="off" data-password placeholder="Не менее 16 символов"></label>
- <label><input type="checkbox" checked data-auto> Делиться новыми выездами</label>
- <small>Старые папки открываются вручную. Для пустого хранилища первый вход задаёт общий пароль.</small>
- <span id="teamState" role="status"></span>
- <button class="primary">Подключиться</button></section>`,
+      '<p>Для первого подключения откройте персональную ссылку в этом браузере. В дальнейшем устройство подключается автоматически.</p><small>Без подключения все выезды остаются на устройстве.</small>',
     );
-    const q = (attr) => root.querySelector('[data-' + attr + ']');
-    const prefs = data().prefs;
-    q('author').value = prefs.teamAuthor || prefs.author || '';
-    q('owner').value = prefs.teamOwner || 'nomer156';
-    const button = root.querySelector('button');
-    button.onclick = async () => {
-      const author = q('author').value.trim(),
-        owner = q('owner').value.trim().toLowerCase(),
-        token = q('token').value.trim(),
-        password = q('password').value;
-      if (!author || !/^[-a-z0-9]{1,39}$/.test(owner) || !token || password.trim().length < 16)
-        return status('Укажите имя, владельца, токен и пароль от 16 символов');
-      button.disabled = true;
-      status('Проверяем доступ…');
-      connecting?.controller.abort();
-      const s = (connecting = {
-        controller: new AbortController(),
-        repo: owner + '/Mapka-Data',
-        token,
-        files: new Map(),
-      });
-      try {
-        const user = await request(s, '/user');
-        check(Number.isSafeInteger(user.id));
-        s.login = user.login;
-        s.key = await makeKey(password, s.repo);
-        const id = owner + '/' + user.id;
-        const saved = prefs.teamProfiles?.[id];
-        s.profile = { device: crypto.randomUUID(), shares: {}, ...saved, author, auto: q('auto').checked };
-        s.name = 'field-' + user.id + '-' + s.profile.device + '.bin';
-        s.pending = snapshot(s, data());
-        await sync(s, true);
-        if (!button.isConnected || s !== connecting) return;
-        prefs.teamOwner = owner;
-        prefs.teamAuthor = author;
-        prefs.teamProfiles ??= {};
-        prefs.teamProfiles[id] = s.profile;
-        s.pending = s.plain || JSON.stringify({ login: s.login, author: s.profile.author, trips: [] });
-        session = s;
-        connecting = null;
-        store();
-        status('Подключено');
-        schedule(1000);
-        if (target) share(target);
-        else open();
-      } catch (e) {
-        if (s === connecting) status(errorText(e));
-      } finally {
-        if (s === connecting) {
-          connecting = null;
-          overlay.update(new Map());
-        }
-        button.disabled = false;
-      }
-    };
   }
-  document.getElementById('sheet')?.addEventListener('close', () => {
-    connecting?.controller.abort();
-    connecting = null;
-  });
+  async function connect() {
+    try {
+      let device = JSON.parse(localStorage.getItem(deviceKey) || 'null');
+      if (invitation && !device) {
+        const result = await request({ token: invitation[1], controller: new AbortController() }, 'join');
+        device = { ...result, secret: invitation[2] };
+        localStorage.setItem(deviceKey, JSON.stringify(device));
+      } else if (invitation) notify('Устройство уже подключено. Для смены отключите его в разделе «Команда»');
+      if (!device) return;
+      const prefs = data().prefs;
+      prefs.deviceProfiles ??= {};
+      const profile = (prefs.deviceProfiles[device.id] ??= { author: device.label, shares: {}, auto: true });
+      const key = await crypto.subtle.importKey('raw', decode(device.secret), 'AES-GCM', false, [
+        'encrypt',
+        'decrypt',
+      ]);
+      const s = {
+        name: 'device-' + device.id,
+        repo: 'Устройство ' + device.id,
+        login: device.label,
+        token: device.token,
+        controller: new AbortController(),
+        key,
+        profile,
+        files: new Map(),
+      };
+      session = s;
+      s.pending = snapshot(s, data());
+      status('Ожидание синхронизации');
+      if (invitation) {
+        store();
+        notify('Устройство подключено. Новые выезды доступны команде');
+      }
+      schedule(100);
+    } catch (e) {
+      if (invitation) notify(errorText(e));
+    } finally {
+      invitation = null;
+    }
+  }
+  connect();
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && session) schedule(300);
   });

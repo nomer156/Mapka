@@ -1,0 +1,24 @@
+[Unit]
+Description=Mapka device API
+After=network.target
+
+[Service]
+Type=simple
+User=mapka
+Group=mapka
+StateDirectory=mapka
+StateDirectoryMode=0700
+Environment=MAPKA_DATA=/var/lib/mapka
+EnvironmentFile=/etc/mapka.env
+ExecStart=/usr/bin/python3 -B /opt/mapka/mapka.py serve
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=512M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
