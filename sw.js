@@ -1,7 +1,7 @@
 // Install all dependencies as one revision. Never prefetch or store external tiles.
 const root = new URL(self.registration.scope);
 const prefix = 'mapka-v2:' + root.pathname + ':';
-const version = prefix + 'field-2.3.0';
+const version = prefix + 'field-2.4.0';
 const files = [
   'index.html',
   'manifest.webmanifest',
@@ -9,8 +9,8 @@ const files = [
   'icon-192.png',
   'icon-512.png',
   'app.css',
-  'highway.js',
-  'highway.css',
+  'start.html',
+  'start.js',
   'rotation.js',
   'rotation.css',
   'movement.js',
@@ -39,6 +39,8 @@ self.addEventListener('install', (event) =>
     (async () => {
       const cache = await caches.open(version);
       await cache.addAll(files.map((path) => new Request(new URL(path, root), { cache: 'reload' })));
+      // Switch only after the whole revision is available. Do not reload an active field session.
+      await self.skipWaiting();
     })(),
   ),
 );

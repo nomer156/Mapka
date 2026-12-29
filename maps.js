@@ -90,7 +90,7 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   }
   function fallback() {
     if (success || !errors || current === 3) return;
-    const reason = current === 5 ? 'Яндекс недоступен. Проверьте интернет.' : 'Подложка недоступна.';
+    const reason = current === 5 ? 'Нет ответа от сервиса Яндекса. Попробуйте другую сеть.' : 'Подложка недоступна.';
     if (offline?.available()) {
       auto = true;
       use(3, false);

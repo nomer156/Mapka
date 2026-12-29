@@ -7,9 +7,8 @@ import { $, escape, show, close, notify, icon, confirmAction } from './ui.js';
 import { createPanel } from './panel.js';
 import { createStickers } from './stickers.js';
 import { createMotion, createReceiver, maxAge } from './movement.js';
-import { createHighway } from './highway.js';
 import { installRotation } from './rotation.js';
-let drawer, stickers, highway;
+let drawer, stickers;
 
 const L = window.L;
 const map = L.map('map', {
@@ -176,7 +175,6 @@ function select(id) {
   if (stickers.active()) return;
   if (routes.active()) return routes.tap(id);
   if (selected && (moving || tagsChanged())) return requestCancel();
-  highway.disable();
   selected = id;
   auto = follow = false;
   const p = point();
@@ -248,15 +246,13 @@ function preview() {
 }
 function status() {
   const c = center();
-  $('position').textContent = highway?.active()
-    ? highway.status()
-    : auto
-      ? fresh()
-        ? 'GPS ±' + Math.ceil(gps.r) + ' м'
-        : !receiver.running()
-          ? 'Нет GPS · повторить'
-          : 'Ожидание GPS…'
-      : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
+  $('position').textContent = auto
+    ? fresh()
+      ? 'GPS ±' + Math.ceil(gps.r) + ' м'
+      : !receiver.running()
+        ? 'Нет GPS · повторить'
+        : 'Ожидание GPS…'
+    : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
   if (auto && gps?.suspect) $('position').textContent = 'Скачок GPS · жду';
   else if (auto && gps) {
     const age = Math.max(0, Date.now() - gps.time);
@@ -297,7 +293,7 @@ function panel() {
   const adding = !sticker && !edit && (!route || along);
   drawer.update(adding && !route, chosen, adding, adding && !!tagLock);
   $('manual').setAttribute('aria-pressed', !auto);
-  $('gps').setAttribute('aria-pressed', auto && !highway.active());
+  $('gps').setAttribute('aria-pressed', auto);
   $('undo').disabled = sticker || edit || (!route && !past.length);
   $('redo').disabled = sticker || edit || route || !future.length;
   $('cross').hidden = sticker || auto || (edit && !moving) || (route && !along);
@@ -427,7 +423,6 @@ function initControls() {
   $('undo').onclick = () => replay(past, future);
   $('redo').onclick = () => replay(future, past);
   $('route').onclick = () => {
-    highway.disable();
     follow = false;
     routes.list();
   };
@@ -437,14 +432,11 @@ function initControls() {
     along = true;
     panel();
   };
-  $('highway').onclick = highway.open;
   $('manual').onclick = () => {
-    highway.disable();
     auto = follow = false;
     panel();
   };
   $('gps').onclick = () => {
-    highway.disable();
     auto = follow = true;
     locate();
     panel();
@@ -535,9 +527,7 @@ function submit() {
     locate();
     return notify('Дождитесь свежего сигнала GPS');
   }
-  const offset = highway.position();
-  if (highway.active() && !offset) return notify(highway.status());
-  const [a, b] = offset ? [offset.a, offset.b] : auto ? gps.ll : [c.lat, c.lng];
+  const [a, b] = auto ? gps.ll : [c.lat, c.lng];
   const p = {
     id: crypto.randomUUID(),
     a,
@@ -545,10 +535,10 @@ function submit() {
     t,
     ...(custom ? { custom } : {}),
     at: Date.now(),
-    src: offset ? offset.src : auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
+    src: auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
     author: d.prefs.author || '',
   };
-  const validFor = auto ? Math.min(offset ? 3000 : 10000, maxAge(gps.speed)) : 0;
+  const validFor = auto ? maxAge(gps.speed) : 0;
   function add() {
     close();
     if (auto && Date.now() - p.atGps >= validFor) return notify('Координаты устарели. Повторите добавление');
@@ -619,7 +609,6 @@ function coordinates() {
     )
       return notify('Нужны широта и долгота через запятую');
     close();
-    highway.disable();
     auto = follow = false;
     map.setView(v, 19, { animate: false });
     panel();
@@ -653,19 +642,16 @@ function fix(a, b, r, time = Date.now(), heading = null, speed = null) {
         map.distance(gps.suspect.ll, [a, b]) > (v * (time - gps.suspect.time)) / 1000 + gps.suspect.r + r + 2)
     ) {
       gps.suspect = { ll: [a, b], time, r };
-      highway.lost();
       status();
       return;
     }
   }
   gps = { ll: [a, b], r, time, heading, speed, interval };
-  highway.fix(a, b, r, time, heading, speed);
   motion.display(gps, follow && !moving, interval);
   if (follow && !moving) follow = auto;
   status();
 }
 function lost(temporary = false) {
-  highway.lost();
   gps = null;
   motion.reset();
   if (temporary !== true) {
@@ -691,11 +677,27 @@ function locate() {
 }
 function settings() {
   const root = show(
-    'Mapka · 2.3',
+    'Mapka · 2.4',
     '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
       (navigator.vibrate ? '<label><input type="checkbox" id="vibrate">Вибрация при изменении</label>' : '') +
-      '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small>',
+      '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small><button id="fullscreen">На весь экран</button><button id="updateShell">Проверить обновления</button>',
   );
+  $('fullscreen').hidden = !document.fullscreenEnabled || matchMedia('(display-mode: fullscreen)').matches;
+  $('fullscreen').textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'На весь экран';
+  $('fullscreen').onclick = async () => {
+    close();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch {
+      notify('Браузер не разрешил полный экран');
+    }
+  };
+  $('updateShell').onclick = () => {
+    if (failed || pending) return notify('Сначала завершите сохранение выезда');
+    if (!navigator.onLine) return notify('Проверка обновлений доступна при подключении к сети');
+    location.replace('./start.html');
+  };
   $('files').onclick = records.files;
   $('stats').onclick = records.stats;
   $('regions').hidden = !offline;
@@ -800,7 +802,6 @@ async function boot() {
     refresh,
     blocked: () => !!selected || routes.active(),
     stopFollow: () => {
-      highway.disable();
       follow = auto = false;
     },
   });
@@ -814,16 +815,6 @@ async function boot() {
     saveDraft: (value, persist = true) => {
       d.draft = value;
       if (persist) store();
-    },
-  });
-  highway = createHighway({
-    ...api,
-    map,
-    onStatus: status,
-    onChange(enabled) {
-      auto = follow = enabled;
-      if (enabled) locate();
-      panel();
     },
   });
   records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
@@ -928,4 +919,15 @@ boot().catch((error) => {
   $('reload').onclick = () => location.reload();
 });
 if ('serviceWorker' in navigator)
-  navigator.serviceWorker.register('./sw.js').catch(() => notify('Офлайн-запуск недоступен'));
+  navigator.serviceWorker
+    .register('./sw.js', { updateViaCache: 'none' })
+    .then((registration) => {
+      if (navigator.serviceWorker.controller)
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (navigator.serviceWorker.controller) notify('Версия карты обновлена. Откройте Mapka заново');
+        });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && navigator.onLine) registration.update().catch(() => {});
+      });
+    })
+    .catch(() => notify('Офлайн-запуск недоступен'));

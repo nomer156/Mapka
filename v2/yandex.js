@@ -22,22 +22,39 @@ export function createYandex({ map }) {
     if (!job) return;
     const [image, coords] = job;
     queue.delete(image);
+    image.expiry = setTimeout(() => image.fail?.(), 8500);
     image.src = endpoint + coords.z + '/' + coords.x + '/' + coords.y + '.png';
     timer = setTimeout(next, 50);
   }
   layer.createTile = function (coords, done) {
     const image = new Image();
     image.alt = '';
+    image.crossOrigin = 'anonymous';
     image.referrerPolicy = 'strict-origin';
-    image.onload = () => done(null, image);
-    image.onerror = () => done(new Error('Ошибка загрузки Яндекс Карт'), image);
+    function finish(error) {
+      clearTimeout(image.expiry);
+      image.onload = image.onerror = image.fail = null;
+      done(error, image);
+    }
+    image.onload = () => finish(null);
+    image.fail = () => finish(new Error('Ошибка загрузки Яндекс Карт'));
+    image.onerror = () => {
+      // A stale intermediary may return a valid image without CORS headers.
+      if (image.crossOrigin === 'anonymous') {
+        image.removeAttribute('crossorigin');
+        image.src = endpoint + coords.z + '/' + coords.x + '/' + coords.y + '.png';
+        return;
+      }
+      image.fail();
+    };
     queue.set(image, coords);
     if (!timer) next();
     return image;
   };
   layer.on('tileunload', ({ tile }) => {
     queue.delete(tile);
-    tile.onerror = tile.onload = null;
+    clearTimeout(tile.expiry);
+    tile.onerror = tile.onload = tile.fail = null;
   });
   layer.on('add', () => map.getContainer().after(logo));
   layer.on('remove', () => {
