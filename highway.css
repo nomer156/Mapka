@@ -1,0 +1,23 @@
+#modes #highway {
+  flex: 1.35;
+  white-space: nowrap;
+}
+.highway-side button[aria-pressed='true'] {
+  background: var(--action);
+  color: #fff;
+}
+.highway-distance select {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 430px) {
+  #modes:has(#highway:not([hidden])) {
+    gap: 2px;
+  }
+  #modes:has(#highway:not([hidden])) svg {
+    display: none;
+  }
+  #modes:has(#highway:not([hidden])) button {
+    font-size: clamp(11px, 3.4vw, 14px);
+    padding-inline: 1px;
+  }
+}

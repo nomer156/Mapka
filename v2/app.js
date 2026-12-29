@@ -1,4 +1,4 @@
-import { load, save } from './storage.js';
+import { load, save, validCustom } from './storage.js';
 import { tags, names, colors, code, decode, color } from './field.js';
 import { createRoutes } from './routes.js';
 import { createRecords } from './records.js';
@@ -6,7 +6,10 @@ import { setupMaps } from './maps.js';
 import { $, escape, show, close, notify, icon, confirmAction } from './ui.js';
 import { createPanel } from './panel.js';
 import { createStickers } from './stickers.js';
-let drawer, stickers;
+import { createTeam } from './team.js';
+import { createHighway } from './highway.js';
+import { installRotation } from './rotation.js';
+let drawer, stickers, team, highway;
 
 const L = window.L;
 const map = L.map('map', {
@@ -17,6 +20,7 @@ const map = L.map('map', {
   attributionControl: false,
   zoomSnap: 1,
 });
+installRotation(map);
 L.control.attribution({ prefix: false }).addTo(map);
 L.control.scale({ imperial: false, maxWidth: 80 }).addTo(map);
 let movingPin;
@@ -42,6 +46,12 @@ let pending = 0,
   lastMove = 0;
 const trip = () => d.trips[d.i];
 const point = () => trip().p.find((p) => p.id === selected);
+// Numeric IDs retain their established order. A single string is the optional custom label.
+const customName = () => chosen.find((id) => typeof id === 'string') ?? '';
+function tagsChanged() {
+  const p = point();
+  return code(chosen) !== p.t || customName() !== (p.custom || '');
+}
 const busy = () => selected !== null || routes.active() || stickers.active();
 const center = () => map.getCenter().wrap();
 const where = (p) => [p.a, p.b];
@@ -70,6 +80,7 @@ function store() {
     )
     .finally(() => {
       pending--;
+      if (!pending && !failed) team?.changed();
       statusStore();
     });
 }
@@ -136,7 +147,7 @@ function requestCancel() {
       () => routes.cancel(),
     );
   if (!selected) return;
-  if (moving || code(chosen) !== point().t) {
+  if (moving || tagsChanged()) {
     confirmAction(
       'Отменить правку?',
       'Сохранённая опора останется без изменений.',
@@ -160,11 +171,13 @@ function fit() {
 function select(id) {
   if (stickers.active()) return;
   if (routes.active()) return routes.tap(id);
-  if (selected && (moving || code(chosen) !== point().t)) return requestCancel();
+  if (selected && (moving || tagsChanged())) return requestCancel();
+  highway.disable();
   selected = id;
   auto = follow = false;
   const p = point();
   chosen = decode(p.t);
+  if (p.custom) chosen.push(p.custom);
   map.setView(where(p), Math.max(map.getZoom(), 18), { animate: false });
   draftEdit();
   refresh();
@@ -231,17 +244,20 @@ function preview() {
 }
 function status() {
   const c = center();
-  $('position').textContent = auto
-    ? fresh()
-      ? 'GPS ±' + Math.ceil(gps.r) + ' м'
-      : watch === null
-        ? 'Нет GPS · повторить'
-        : 'Ожидание GPS…'
-    : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
+  $('position').textContent = highway?.active()
+    ? highway.status()
+    : auto
+      ? fresh()
+        ? 'GPS ±' + Math.ceil(gps.r) + ' м'
+        : watch === null
+          ? 'Нет GPS · повторить'
+          : 'Ожидание GPS…'
+      : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
   if (stickers?.active()) $('summary').textContent = stickers.name() + ' · Подведите карту';
   else if (routes?.active()) $('summary').textContent = routes.status();
   else if (selected && !moving)
     $('summary').textContent =
+      (customName() ? customName() + ' · ' : '') +
       point().src +
       ' · ' +
       (point().at
@@ -265,7 +281,7 @@ function panel() {
   const adding = !sticker && !edit && (!route || along);
   drawer.update(adding && !route, chosen, adding, adding && !!tagLock);
   $('manual').setAttribute('aria-pressed', !auto);
-  $('gps').setAttribute('aria-pressed', auto);
+  $('gps').setAttribute('aria-pressed', auto && !highway.active());
   $('undo').disabled = sticker || edit || (!route && !past.length);
   $('redo').disabled = sticker || edit || route || !future.length;
   $('cross').hidden = sticker || auto || (edit && !moving) || (route && !along);
@@ -277,6 +293,10 @@ function panel() {
   $('acceptMove').setAttribute('aria-label', sticker ? 'Поставить стикер' : 'Подтвердить перенос');
   $('tagStatus').textContent = routes.status() && !route ? routes.status() : '';
   $('tagStatus').hidden = !$('tagStatus').textContent;
+  const custom = customName();
+  $('customPole').textContent = custom || 'Своя';
+  $('customPole').title = custom || 'Своё название опоры';
+  $('customPole').setAttribute('aria-pressed', !!custom);
   tags.forEach((_, i) => $('tag' + i).setAttribute('aria-pressed', chosen.includes(i)));
   status();
 }
@@ -295,7 +315,7 @@ function toggleTagLock() {
     notify('Фиксация снята');
   } else {
     tagLock = { tripId: trip().id, tags: [...chosen] };
-    notify('Закреплено: ' + chosen.map((i) => names[i]).join(' · '));
+    notify('Закреплено: ' + chosen.map((i) => (typeof i === 'string' ? i : names[i])).join(' · '));
   }
   if (d.prefs.vibration) navigator.vibrate?.(20);
   panel();
@@ -308,7 +328,50 @@ function changeTags(value) {
   }
   panel();
 }
+function editCustom() {
+  if (!selected && tagLock) return notify('Сначала снимите фиксацию нажатием на замок');
+  const box = show(
+    'Своя опора',
+    `<form class="stack">
+    <input required maxlength="48" aria-label="Название опоры" placeholder="Например, Анкерная">
+    <small>Начните с буквы или цифры. Название попадёт в TXT перед выбранными тегами.</small>
+    <button class="primary">Выбрать</button>
+    <button type="button" data-clear>Убрать название</button>
+    <div class="stack" data-recent></div>
+  </form>`,
+  );
+  const input = box.querySelector('input');
+  input.value = customName();
+  const apply = (name) => {
+    close();
+    const ids = chosen.filter(Number.isInteger);
+    changeTags(name ? [...ids, name] : ids);
+  };
+  const clear = box.querySelector('[data-clear]');
+  clear.hidden = !input.value;
+  clear.onclick = () => apply('');
+  box.querySelector('form').onsubmit = (event) => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (!validCustom(name)) return notify('Проверьте название. Пример — Анкерная 10 кВ');
+    apply(name);
+  };
+  const recent = new Set();
+  const points = trip().p;
+  for (let i = points.length - 1; i >= 0 && recent.size < 5; i--) {
+    const name = points[i].custom;
+    if (!name || recent.has(name)) continue;
+    recent.add(name);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.onclick = () => apply(name);
+    box.querySelector('[data-recent]').append(button);
+  }
+  input.focus();
+}
 function initControls() {
+  $('customPole').onclick = editCustom;
   $('context').insertAdjacentHTML(
     'beforeend',
     '<button id="acceptMove" class="primary iconOnly" aria-label="Подтвердить перенос">' +
@@ -348,6 +411,7 @@ function initControls() {
   $('undo').onclick = () => replay(past, future);
   $('redo').onclick = () => replay(future, past);
   $('route').onclick = () => {
+    highway.disable();
     follow = false;
     routes.list();
   };
@@ -357,11 +421,14 @@ function initControls() {
     along = true;
     panel();
   };
+  $('highway').onclick = highway.open;
   $('manual').onclick = () => {
+    highway.disable();
     auto = follow = false;
     panel();
   };
   $('gps').onclick = () => {
+    highway.disable();
     auto = follow = true;
     locate();
     panel();
@@ -428,7 +495,8 @@ function removePoint() {
 }
 function submit() {
   const t = code(chosen);
-  if (!t) return;
+  const custom = customName();
+  if (!t && !custom) return;
   const c = center();
   if (selected && moving && trip().p.some((q) => q.id !== selected && map.distance(where(q), c) < 2)) {
     return confirmAction(
@@ -437,33 +505,37 @@ function submit() {
       'Перенести',
       () =>
         commit('Перенос', () => {
-          replacePoint({ a: c.lat, b: c.lng, src: 'Карта', t });
+          replacePoint({ a: c.lat, b: c.lng, src: 'Карта', t, custom });
           reset();
         }),
     );
   }
   if (selected)
     return commit(moving ? 'Перенос' : 'Правка опоры', () => {
-      replacePoint(moving ? { a: c.lat, b: c.lng, src: 'Карта', t } : { t });
+      replacePoint(moving ? { a: c.lat, b: c.lng, src: 'Карта', t, custom } : { t, custom });
       reset();
     });
   if (auto && !fresh()) {
     locate();
     return notify('Дождитесь свежего сигнала GPS');
   }
-  const [a, b] = auto ? gps.ll : [c.lat, c.lng];
+  const offset = highway.position();
+  if (highway.active() && !offset) return notify(highway.status());
+  const [a, b] = offset ? [offset.a, offset.b] : auto ? gps.ll : [c.lat, c.lng];
   const p = {
     id: crypto.randomUUID(),
     a,
     b,
     t,
+    ...(custom ? { custom } : {}),
     at: Date.now(),
-    src: auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
+    src: offset ? offset.src : auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
     author: d.prefs.author || '',
   };
   function add() {
     close();
-    if (auto && Date.now() - p.atGps >= 10000) return notify('Координаты устарели. Повторите добавление');
+    if (auto && Date.now() - p.atGps >= (offset ? 3000 : 10000))
+      return notify('Координаты устарели. Повторите добавление');
     delete p.atGps;
     commit('Добавление опоры', () => {
       trip().p.push(p);
@@ -520,6 +592,7 @@ function coordinates() {
     )
       return notify('Нужны широта и долгота через запятую');
     close();
+    highway.disable();
     auto = follow = false;
     map.setView(v, 19, { animate: false });
     panel();
@@ -529,8 +602,9 @@ function coordinates() {
     locate();
   };
 }
-function fix(a, b, r, time = Date.now()) {
-  gps = { ll: [a, b], r, time };
+function fix(a, b, r, time = Date.now(), heading = null, speed = null) {
+  gps = { ll: [a, b], r, time, heading, speed };
+  highway.fix(a, b, r, time, heading, speed);
   user.clearLayers();
   L.circle(gps.ll, { radius: r, interactive: false, weight: 1, color: '#176cd4' }).addTo(user);
   L.circleMarker(gps.ll, {
@@ -547,6 +621,7 @@ function fix(a, b, r, time = Date.now()) {
   status();
 }
 function lost() {
+  highway.lost();
   gps = null;
   user.clearLayers();
   if (watch !== null) {
@@ -559,23 +634,32 @@ function lost() {
 }
 function locate() {
   if (moving || stickers.active()) return notify('Перемещайте карту вручную');
-  if (fresh()) fix(...gps.ll, gps.r, gps.time);
+  if (fresh()) fix(...gps.ll, gps.r, gps.time, gps.heading, gps.speed);
   if (window.Field?.gps) return window.Field.gps();
   if (!navigator.geolocation || !isSecureContext) return lost();
   if (watch === null)
     watch = navigator.geolocation.watchPosition(
-      (p) => fix(p.coords.latitude, p.coords.longitude, p.coords.accuracy, p.timestamp),
+      (p) =>
+        fix(
+          p.coords.latitude,
+          p.coords.longitude,
+          p.coords.accuracy,
+          p.timestamp,
+          p.coords.heading,
+          p.coords.speed,
+        ),
       lost,
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     );
 }
 function settings() {
   const root = show(
-    'Mapka · 2.0',
-    '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
+    'Mapka · 2.1',
+    '<button id="team">Команда · GitHub</button><button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
       (navigator.vibrate ? '<label><input type="checkbox" id="vibrate">Вибрация при изменении</label>' : '') +
       '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small>',
   );
+  $('team').onclick = team.open;
   $('files').onclick = records.files;
   $('stats').onclick = records.stats;
   $('regions').hidden = !offline;
@@ -655,7 +739,7 @@ function installBack() {
       };
   });
   window.addEventListener('beforeunload', (event) => {
-    if (pending || failed || moving || routes.active() || (selected && code(chosen) !== point().t)) {
+    if (pending || failed || moving || routes.active() || (selected && tagsChanged())) {
       event.preventDefault();
       event.returnValue = true;
     }
@@ -680,6 +764,7 @@ async function boot() {
     refresh,
     blocked: () => !!selected || routes.active(),
     stopFollow: () => {
+      highway.disable();
       follow = auto = false;
     },
   });
@@ -695,7 +780,18 @@ async function boot() {
       if (persist) store();
     },
   });
-  records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
+  highway = createHighway({
+    ...api,
+    map,
+    onStatus: status,
+    onChange(enabled) {
+      auto = follow = enabled;
+      if (enabled) locate();
+      panel();
+    },
+  });
+  team = createTeam({ ...api, map, blocked: busy, data: () => d, store });
+  records = createRecords({ ...api, team, get: () => d, select, fit, reset, routeLength: routes.length });
   initControls();
   delete d.prefs.lock;
   delete d.prefs.sets;

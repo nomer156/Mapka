@@ -18,6 +18,16 @@ function text(value, limit, required = false) {
   return value;
 }
 
+// The label forms the first column of an InGeo record, before any standard tags.
+export function validCustom(name) {
+  return (
+    typeof name === 'string' &&
+    name.trim() === name &&
+    name.length <= 48 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._()№,+–—-]*$/u.test(name)
+  );
+}
+
 function readMedia(value, type) {
   const pattern =
     type === 'photo'
@@ -55,8 +65,10 @@ function normalize(data, names = []) {
           Math.abs(point.b) <= 180,
         'Некорректные координаты',
       );
-      const t = text(point.t, 90, true);
-      check(tags.test(t), 'Неизвестный тег');
+      const custom = old ? '' : (point.custom ?? '');
+      check(custom === '' || validCustom(custom), 'Недопустимое название опоры');
+      const t = text(point.t, 90);
+      check(tags.test(t) || (custom && !t), 'Неизвестный тег');
       const id = crypto.randomUUID();
       if (!old) {
         const previous = text(point.id, 128, true);
@@ -68,6 +80,7 @@ function normalize(data, names = []) {
         a: point.a,
         b: point.b,
         t,
+        ...(custom ? { custom } : {}),
         at: Number.isFinite(point.at) ? point.at : 0,
         src: text(point.src ?? 'Из копии', 128),
       };
@@ -133,6 +146,8 @@ function normalize(data, names = []) {
         return item;
       });
     }
+    if (!old && typeof trip.createdAt === 'string' && Number.isFinite(Date.parse(trip.createdAt)))
+      result.createdAt = new Date(trip.createdAt).toISOString();
     if (Number.isFinite(trip.deleted) && trip.deleted > 0) result.deleted = trip.deleted;
     return result;
   });
@@ -246,6 +261,10 @@ function jsonBlob(format, trips) {
 }
 
 export function backupLegacy(d) {
+  check(
+    !d.trips.some((t) => !t.deleted && t.p.some((p) => p.custom)),
+    'Старый формат не поддерживает свои названия. Выберите полную копию JSON.',
+  );
   return jsonBlob(
     'opory-1',
     d.trips

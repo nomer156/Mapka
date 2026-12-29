@@ -1,0 +1,28 @@
+.team {
+  overflow-wrap: anywhere;
+}
+.team [role='status'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.team-pin {
+  display: grid;
+  place-items: center;
+  background: #f7fafc;
+  color: #374151;
+  border: 2px solid #515d68;
+  border-radius: 8px;
+  filter: grayscale(1);
+  opacity: 0.84;
+  overflow: hidden;
+}
+.team-pin.lit {
+  filter: none;
+  opacity: 1;
+  border-color: #6323d2;
+}
+.team-pin img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}

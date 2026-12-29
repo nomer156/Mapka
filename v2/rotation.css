@@ -1,0 +1,22 @@
+.map-rotation {
+  position: absolute;
+  inset: 0;
+  transform-origin: center;
+}
+#map .leaflet-control-container {
+  position: absolute;
+  z-index: 500;
+  pointer-events: none;
+}
+#map .leaflet-control-container .leaflet-control {
+  pointer-events: auto;
+}
+.tools .north {
+  width: 44px;
+  height: 44px;
+  padding: 8px;
+  border-radius: 50%;
+}
+#map .sticker-pin > * {
+  rotate: calc(-1 * var(--map-bearing, 0deg));
+}

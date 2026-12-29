@@ -1,7 +1,7 @@
 // Install all dependencies as one revision. Never prefetch or store external tiles.
 const root = new URL(self.registration.scope);
 const prefix = 'mapka-v2:' + root.pathname + ':';
-const version = prefix + 'tag-lock-1';
+const version = prefix + 'field-2.1.0';
 const files = [
   'index.html',
   'manifest.webmanifest',
@@ -9,6 +9,14 @@ const files = [
   'icon-192.png',
   'icon-512.png',
   'app.css',
+  'highway.js',
+  'highway.css',
+  'rotation.js',
+  'rotation.css',
+  'team.js',
+  'team.css',
+  'yandex.js',
+  'yandex.css',
   'routes.css',
   'offline.css',
   'vendor/leaflet.css',
