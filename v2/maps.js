@@ -15,21 +15,7 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   const sat = esri('World_Imagery', 19, 2, 'Esri · Maxar · Earthstar Geographics · GIS Community');
   const labels = esri('Reference/World_Boundaries_and_Places', 16, 4, 'Esri');
   const roads = esri('Reference/World_Transportation', 18, 3, 'Esri · HERE');
-  const yandex = createYandex({
-    map,
-    show,
-    notify,
-    activate: () => use(5),
-    remove: () => {
-      if (current === 5 || prefs().layer === 5) {
-        prefs().layer = 0;
-        store();
-        if (current === 5) use(0, false);
-      }
-      close();
-      notify('Ключ удалён с устройства');
-    },
-  });
+  const yandex = createYandex({ map });
   const names = ['Схема', 'Спутник', 'Гибрид', 'Район', 'Сравнение', 'Яндекс'];
   const layers = [[osm], [sat], [sat, roads, labels], [], [osm, sat], [yandex.layer]];
   let current = -1,
@@ -79,10 +65,6 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
     $('layers').textContent = names[current];
   }
   function use(n, remember = true) {
-    if (n === 5 && !yandex.ready()) {
-      if (remember) return yandex.configure();
-      n = 0;
-    }
     if (n === 3 && !offline?.available()) return offline?.open();
     if (n === current && n !== 3) {
       if (remember) close();
@@ -108,7 +90,7 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
   }
   function fallback() {
     if (success || !errors || current === 3) return;
-    const reason = current === 5 ? 'Яндекс недоступен. Проверьте сеть и ключ.' : 'Подложка недоступна.';
+    const reason = current === 5 ? 'Яндекс недоступен. Проверьте интернет.' : 'Подложка недоступна.';
     if (offline?.available()) {
       auto = true;
       use(3, false);
@@ -157,10 +139,8 @@ export async function setupMaps({ map, show, close, notify, prefs, store, canZoo
             : '<button data-base="' + i + '" aria-pressed="' + (i === current) + '">' + label + '</button>',
         )
         .join('') +
-        (yandex.ready() ? '<button id="yaSettings">Изменить ключ Яндекса</button>' : '') +
         '<small>Яндекс — онлайн-схема через Tiles API. Схема — OpenStreetMap. Спутник и подписи — Esri. Дата съёмки зависит от участка. Сравнение разделяет схему и снимок.</small>',
     );
-    if (yandex.ready()) root.querySelector('#yaSettings').onclick = yandex.configure;
     root.querySelectorAll('[data-base]').forEach((b) => (b.onclick = () => use(+b.dataset.base)));
   };
   function network() {

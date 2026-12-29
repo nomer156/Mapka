@@ -6,10 +6,10 @@ import { setupMaps } from './maps.js';
 import { $, escape, show, close, notify, icon, confirmAction } from './ui.js';
 import { createPanel } from './panel.js';
 import { createStickers } from './stickers.js';
-import { createTeam } from './team.js';
+import { createMotion, createReceiver, maxAge } from './movement.js';
 import { createHighway } from './highway.js';
 import { installRotation } from './rotation.js';
-let drawer, stickers, team, highway;
+let drawer, stickers, highway;
 
 const L = window.L;
 const map = L.map('map', {
@@ -25,7 +25,7 @@ L.control.attribution({ prefix: false }).addTo(map);
 L.control.scale({ imperial: false, maxWidth: 80 }).addTo(map);
 let movingPin;
 const markers = new Map(),
-  user = L.layerGroup().addTo(map),
+  motion = createMotion(map),
   ghost = L.layerGroup().addTo(map);
 let d,
   records,
@@ -38,8 +38,13 @@ let d,
   tagLock = null,
   gps = null,
   auto = false,
-  follow = false,
-  watch = null;
+  follow = false;
+const receiver = createReceiver({
+  accept: fix,
+  failed: lost,
+  current: () => gps,
+  active: () => auto || follow,
+});
 let pending = 0,
   failed = '',
   track = null,
@@ -55,7 +60,7 @@ function tagsChanged() {
 const busy = () => selected !== null || routes.active() || stickers.active();
 const center = () => map.getCenter().wrap();
 const where = (p) => [p.a, p.b];
-const fresh = () => gps && Date.now() - gps.time < 10000;
+const fresh = () => gps && !gps.suspect && Date.now() - gps.time < maxAge(gps.speed);
 const past = [],
   future = [];
 const api = { trip, commit, show, close, notify, escape };
@@ -80,7 +85,6 @@ function store() {
     )
     .finally(() => {
       pending--;
-      if (!pending && !failed) team?.changed();
       statusStore();
     });
 }
@@ -249,10 +253,22 @@ function status() {
     : auto
       ? fresh()
         ? 'GPS ±' + Math.ceil(gps.r) + ' м'
-        : watch === null
+        : !receiver.running()
           ? 'Нет GPS · повторить'
           : 'Ожидание GPS…'
       : c.lat.toFixed(6) + ', ' + c.lng.toFixed(6);
+  if (auto && gps?.suspect) $('position').textContent = 'Скачок GPS · жду';
+  else if (auto && gps) {
+    const age = Math.max(0, Date.now() - gps.time);
+    const info = [
+      gps.speed != null && age < 1000 ? Math.round(gps.speed * 3.6) + ' км/ч' : '',
+      age >= 1000 ? (age / 1000).toFixed(1) + ' с назад' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (info) $('position').textContent += '\n' + info;
+  }
+  $('position').classList.toggle('stale', !!(auto && gps && !fresh()));
   if (stickers?.active()) $('summary').textContent = stickers.name() + ' · Подведите карту';
   else if (routes?.active()) $('summary').textContent = routes.status();
   else if (selected && !moving)
@@ -532,10 +548,10 @@ function submit() {
     src: offset ? offset.src : auto ? 'GPS ±' + Math.ceil(gps.r) + ' м' : 'Карта',
     author: d.prefs.author || '',
   };
+  const validFor = auto ? Math.min(offset ? 3000 : 10000, maxAge(gps.speed)) : 0;
   function add() {
     close();
-    if (auto && Date.now() - p.atGps >= (offset ? 3000 : 10000))
-      return notify('Координаты устарели. Повторите добавление');
+    if (auto && Date.now() - p.atGps >= validFor) return notify('Координаты устарели. Повторите добавление');
     delete p.atGps;
     commit('Добавление опоры', () => {
       trip().p.push(p);
@@ -577,6 +593,17 @@ function coordinates() {
     '<small>Широта, долгота. Для GPS разрешите точное местоположение в настройках сайта.</small><input aria-label="Координаты"><button class="primary">Перейти к точке</button><button id="retry">Повторить GPS</button>',
   );
   const input = root.querySelector('input');
+  if (gps) {
+    const info = document.createElement('small');
+    info.textContent =
+      'GPS ±' +
+      Math.ceil(gps.r) +
+      ' м · возраст ' +
+      (Math.max(0, Date.now() - gps.time) / 1000).toFixed(1) +
+      ' с' +
+      (gps.interval ? ' · интервал ' + (gps.interval / 1000).toFixed(2) + ' с' : '');
+    input.before(info);
+  }
   input.value = whereFromMap()
     .map((x) => x.toFixed(7))
     .join(', ');
@@ -603,63 +630,72 @@ function coordinates() {
   };
 }
 function fix(a, b, r, time = Date.now(), heading = null, speed = null) {
-  gps = { ll: [a, b], r, time, heading, speed };
-  highway.fix(a, b, r, time, heading, speed);
-  user.clearLayers();
-  L.circle(gps.ll, { radius: r, interactive: false, weight: 1, color: '#176cd4' }).addTo(user);
-  L.circleMarker(gps.ll, {
-    radius: 6,
-    color: 'white',
-    fillColor: '#147dea',
-    fillOpacity: 1,
-    interactive: false,
-  }).addTo(user);
-  if (follow && !moving) {
-    map.setView(gps.ll, Math.max(map.getZoom(), 18), { animate: false });
-    follow = auto;
+  if (
+    ![a, b, r, time].every(Number.isFinite) ||
+    Math.abs(a) > 85 ||
+    Math.abs(b) > 180 ||
+    r < 0 ||
+    time > Date.now() + 500 ||
+    Date.now() - time >= 10000 ||
+    (gps && time <= (gps.suspect?.time ?? gps.time))
+  )
+    return;
+  const interval = gps ? time - gps.time : 0;
+  if (!Number.isFinite(speed) || speed < 0) speed = null;
+  // A single impossible displacement must not move the camera or become a pole.
+  // Wait for a second reading near the new position before accepting a relocation.
+  if (gps && interval < 3500) {
+    const distance = map.distance(gps.ll, [a, b]);
+    const v = speed !== null && gps.speed !== null ? Math.max(gps.speed, speed) + 3 : 65;
+    if (
+      distance > (v * interval) / 1000 + gps.r + r + 2 &&
+      (!gps.suspect ||
+        map.distance(gps.suspect.ll, [a, b]) > (v * (time - gps.suspect.time)) / 1000 + gps.suspect.r + r + 2)
+    ) {
+      gps.suspect = { ll: [a, b], time, r };
+      highway.lost();
+      status();
+      return;
+    }
   }
+  gps = { ll: [a, b], r, time, heading, speed, interval };
+  highway.fix(a, b, r, time, heading, speed);
+  motion.display(gps, follow && !moving, interval);
+  if (follow && !moving) follow = auto;
   status();
 }
-function lost() {
+function lost(temporary = false) {
   highway.lost();
   gps = null;
-  user.clearLayers();
-  if (watch !== null) {
-    navigator.geolocation?.clearWatch(watch);
-    watch = null;
+  motion.reset();
+  if (temporary !== true) {
+    receiver.stop();
+    follow = false;
   }
-  follow = false;
   status();
-  notify('Нет GPS. Повторите поиск или выберите «По центру»');
+  notify(
+    temporary === true
+      ? 'Сигнал пропал. GPS продолжает поиск'
+      : 'Нет GPS. Повторите поиск или выберите «По центру»',
+  );
 }
 function locate() {
   if (moving || stickers.active()) return notify('Перемещайте карту вручную');
-  if (fresh()) fix(...gps.ll, gps.r, gps.time, gps.heading, gps.speed);
+  if (fresh() && follow) {
+    motion.display(gps, true, 0);
+    follow = auto;
+  }
   if (window.Field?.gps) return window.Field.gps();
-  if (!navigator.geolocation || !isSecureContext) return lost();
-  if (watch === null)
-    watch = navigator.geolocation.watchPosition(
-      (p) =>
-        fix(
-          p.coords.latitude,
-          p.coords.longitude,
-          p.coords.accuracy,
-          p.timestamp,
-          p.coords.heading,
-          p.coords.speed,
-        ),
-      lost,
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    );
+  if (receiver.running()) receiver.probe(true);
+  else receiver.start();
 }
 function settings() {
   const root = show(
-    'Mapka · 2.1',
-    '<button id="team">Команда · GitHub</button><button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
+    'Mapka · 2.3',
+    '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
       (navigator.vibrate ? '<label><input type="checkbox" id="vibrate">Вибрация при изменении</label>' : '') +
       '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small>',
   );
-  $('team').onclick = team.open;
   $('files').onclick = records.files;
   $('stats').onclick = records.stats;
   $('regions').hidden = !offline;
@@ -790,8 +826,7 @@ async function boot() {
       panel();
     },
   });
-  team = createTeam({ ...api, map, blocked: busy, data: () => d, store });
-  records = createRecords({ ...api, team, get: () => d, select, fit, reset, routeLength: routes.length });
+  records = createRecords({ ...api, get: () => d, select, fit, reset, routeLength: routes.length });
   initControls();
   delete d.prefs.lock;
   delete d.prefs.sets;
@@ -839,8 +874,10 @@ async function boot() {
     canZoom: () => !stickers.active() && (moving || (!auto && (!routes.active() || along))),
   });
   setInterval(() => {
-    if (auto && !fresh()) status();
-  }, 2000);
+    if (!auto || document.hidden) return;
+    receiver.probe();
+    if (gps && Date.now() - gps.time >= 950) status();
+  }, 300);
   if (d.draft || d.edit) {
     const box = show(
       'Продолжить работу?',

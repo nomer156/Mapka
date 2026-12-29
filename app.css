@@ -917,3 +917,12 @@ dialog audio {
   background: #bafa77;
   color: #103640;
 }
+#position {
+  white-space: pre-line;
+  line-height: 1.17;
+  min-width: 0;
+}
+#position.stale {
+  color: var(--error);
+  font-weight: 700;
+}

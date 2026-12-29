@@ -1,4 +1,6 @@
+import { maxAge } from './movement.js';
 const MAX_AGE = 3000;
+const lifetime = (p) => Math.min(MAX_AGE, maxAge(p.speed));
 const MAX_ACCURACY = 10;
 const MIN_SPEED = 1.5;
 const MAX_SPEED = 65;
@@ -75,7 +77,7 @@ export function createHighway({ map, show, close, notify, onChange, onStatus }) 
 
   function reason() {
     if (!latest) return 'Жду GPS';
-    if (Date.now() - latest.time >= MAX_AGE || latest.time > Date.now() + 500) return 'GPS устарел';
+    if (Date.now() - latest.time >= lifetime(latest) || latest.time > Date.now() + 500) return 'GPS устарел';
     return latest.reason || '';
   }
   function position() {
@@ -104,7 +106,7 @@ export function createHighway({ map, show, close, notify, onChange, onStatus }) 
           group.clearLayers();
           onStatus?.();
         },
-        latest.time + MAX_AGE - Date.now() + 5,
+        latest.time + lifetime(latest) - Date.now() + 5,
       );
     }
     const target = position();
