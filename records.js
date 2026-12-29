@@ -22,7 +22,6 @@ export function createRecords({
   fit,
   reset,
   routeLength,
-  team,
 }) {
   const active = () => get().trips.filter((t) => !t.deleted);
   const taken = (name, except) => get().trips.some((t) => t !== except && lower(t.name) === lower(name));
@@ -37,7 +36,6 @@ export function createRecords({
   }
   function newTrip(name) {
     const t = { id: crypto.randomUUID(), name, p: [], routes: [], createdAt: new Date().toISOString() };
-    team.created(t);
     get().trips.push(t);
     open(t);
   }
@@ -47,12 +45,11 @@ export function createRecords({
       `
       <input placeholder="Населённый пункт или дата" aria-label="Название" maxlength="120">
       <button class="primary">${t ? 'Сохранить' : 'Создать'}</button>
-      ${t ? '<button data-share>' + esc(team.label(t)) + '</button><button class="danger">В корзину</button>' : ''}
+      ${t ? '<button class="danger">В корзину</button>' : ''}
       <button data-back>К папкам</button>`,
     );
     const input = q('input');
     input.value = t?.name || '';
-    if (t) q('[data-share]').onclick = () => team.share(t);
     q('[data-back]').onclick = folders;
     q('.primary').onclick = () => {
       const name = input.value.trim();
