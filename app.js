@@ -12,6 +12,8 @@ let drawer, stickers;
 
 const L = window.L;
 const map = L.map('map', {
+  crs: L.CRS.EPSG3395,
+  zoomAnimation: false,
   zoomControl: false,
   preferCanvas: true,
   maxZoom: 22,
@@ -29,7 +31,6 @@ const markers = new Map(),
 let d,
   records,
   routes,
-  offline,
   selected = null,
   moving = false,
   along = false,
@@ -677,8 +678,8 @@ function locate() {
 }
 function settings() {
   const root = show(
-    'Mapka · 2.4.1',
-    '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><button id="regions">Офлайн-карты</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
+    'Mapka · 2.5.0',
+    '<button id="files">Копии и восстановление</button><button id="stats">Статистика выезда</button><label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="contrast">Контрастная</option></select></label><label>Исполнитель<input maxlength="60" id="author" placeholder="Для новых опор"></label>' +
       (navigator.vibrate ? '<label><input type="checkbox" id="vibrate">Вибрация при изменении</label>' : '') +
       '<small>Удерживайте карту в режиме «По центру» для увеличения. Перед очисткой браузера скачайте копию выезда. TXT содержит только опоры.</small><small id="quota"></small><small id="shellStatus"></small><button id="fullscreen">На весь экран</button><button id="updateShell">Проверить обновления</button>',
   );
@@ -700,8 +701,6 @@ function settings() {
   };
   $('files').onclick = records.files;
   $('stats').onclick = records.stats;
-  $('regions').hidden = !offline;
-  $('regions').onclick = () => offline.open();
   $('theme').value = d.prefs.theme || 'light';
   $('theme').onchange = (e) => {
     document.documentElement.dataset.theme = d.prefs.theme = e.target.value;
@@ -737,7 +736,7 @@ function settings() {
 }
 function installBack() {
   function back() {
-    if (offline?.close() || close()) return true;
+    if (close()) return true;
     if (busy()) {
       requestCancel();
       return true;
@@ -855,7 +854,7 @@ async function boot() {
   });
   if (window.ResizeObserver)
     new ResizeObserver(() => map.invalidateSize({ pan: true, animate: false })).observe($('map'));
-  offline = await setupMaps({
+  await setupMaps({
     map,
     show,
     close,

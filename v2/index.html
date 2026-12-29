@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://server.arcgisonline.com https://tiles.api-maps.yandex.ru; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'"
+      content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'"
     />
     <title>Mapka · Опоры МО</title>
     <meta name="theme-color" content="#103640" />
@@ -17,7 +17,6 @@
     <link rel="stylesheet" href="rotation.css" />
     <link rel="stylesheet" href="yandex.css" />
     <link rel="stylesheet" href="routes.css" />
-    <link rel="stylesheet" href="offline.css" />
     <script src="vendor/leaflet.js"></script>
     <script src="vendor/proj4.js"></script>
     <script type="module" src="app.js"></script>
@@ -33,7 +32,7 @@
     </header>
     <main>
       <div id="map"></div>
-      <div class="tools left"><button id="layers">Схема</button><button id="net"></button></div>
+      <div class="tools left"><button id="layers">Схема</button><button id="net" hidden></button></div>
       <div class="tools right">
         <button id="locate" aria-label="Ко мне"></button><button id="plus" aria-label="Приблизить"></button
         ><button id="minus" aria-label="Отдалить"></button><button id="fit" aria-label="Все опоры"></button>

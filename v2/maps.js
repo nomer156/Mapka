@@ -1,176 +1,122 @@
-import { createYandex } from './yandex.js';
-import { initOffline } from './offline.js';
-export async function setupMaps({ map, show, close, notify, prefs, store, canZoom }) {
+export function setupMaps({ map, show, close, notify, prefs, store, canZoom }) {
   const $ = (id) => document.getElementById(id);
-  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxNativeZoom: 19,
-    maxZoom: 22,
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  });
-  const esri = (path, maxNativeZoom, zIndex, attribution) =>
-    L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/' + path + '/MapServer/tile/{z}/{y}/{x}',
-      { maxNativeZoom, maxZoom: 22, zIndex, attribution },
-    );
-  const sat = esri('World_Imagery', 19, 2, 'Esri · Maxar · Earthstar Geographics · GIS Community');
-  const labels = esri('Reference/World_Boundaries_and_Places', 16, 4, 'Esri');
-  const roads = esri('Reference/World_Transportation', 18, 3, 'Esri · HERE');
-  const yandex = createYandex({ map });
-  const names = ['Схема', 'Спутник', 'Гибрид', 'Район', 'Сравнение', 'Яндекс'];
-  const layers = [[osm], [sat], [sat, roads, labels], [], [osm, sat], [yandex.layer]];
-  let current = -1,
-    errors = 0,
-    success = false,
-    offline,
-    timer,
-    auto = false;
-  const slider = document.createElement('input');
+  const names = { 0: 'Схема', 1: 'Спутник', 2: 'Гибрид', 4: 'Сравнение' };
+  const root = $('map'),
+    view = root.parentElement,
+    slider = document.createElement('input');
   slider.type = 'range';
   slider.value = 50;
-  slider.setAttribute('aria-label', 'Разделитель схемы и снимка');
   slider.className = 'split';
-  $('map').after(slider);
-  function split() {
-    if (current !== 4) return;
-    const container = sat.getContainer();
-    if (!container) return;
-    const view = map.getContainer().parentElement.getBoundingClientRect();
-    const x = view.left + (view.width * slider.value) / 100;
-    // Keep the divider vertical even when the image tiles are rotated.
-    const corners = [
-      [x, view.top],
-      [view.right, view.top],
-      [view.right, view.bottom],
-      [x, view.bottom],
-    ];
-    const points = corners.map(([clientX, clientY]) => {
-      const p = map.mouseEventToLayerPoint({ clientX, clientY });
-      return p.x + 'px ' + p.y + 'px';
-    });
-    container.style.clipPath = 'polygon(' + points.join(',') + ')';
+  slider.setAttribute('aria-label', 'Разделитель схемы и снимка');
+  root.after(slider);
+  let current = Object.hasOwn(names, prefs().layer) ? Number(prefs().layer) : 0;
+  let frame,
+    ready = false,
+    timeout,
+    lens = null;
+  function sync() {
+    if (!ready) return;
+    root.style.clipPath =
+      'inset(0 0 ' + (Math.max(0, (root.clientHeight - view.clientHeight) / 2) + 32) + 'px 0)';
+    const center = map.getCenter();
+    frame.contentWindow.postMessage(
+      {
+        mode: current,
+        center: [center.lat, center.lng],
+        zoom: map.getZoom(),
+        angle: parseFloat(root.style.getPropertyValue('--map-bearing')) || 0,
+        split: slider.value / 100,
+        lens,
+      },
+      '*',
+    );
   }
-  slider.oninput = split;
-  map.on('move zoomend resize rotate', split);
-  function status() {
-    $('net').textContent =
-      current === 3
-        ? offline.covers(map.getCenter())
-          ? 'Район · ' + (offline.name() || 'Офлайн')
-          : 'Вне района · выбрать'
-        : !navigator.onLine
-          ? 'Без сети · районы'
-          : errors
-            ? 'Нет тайлов · районы'
-            : 'Офлайн-карты';
-    $('layers').textContent = names[current];
+  function stop() {
+    clearTimeout(timeout);
+    ready = false;
+    root.style.clipPath = '';
+    frame?.remove();
+    frame = null;
+    view.classList.remove('online-map');
+    $('net').hidden = false;
+    $('net').textContent = navigator.onLine ? 'Повторить' : 'Без сети · сетка';
+    slider.hidden = true;
   }
-  function use(n, remember = true) {
-    if (n === 3 && !offline?.available()) return offline?.open();
-    if (n === current && n !== 3) {
-      if (remember) close();
-      return;
+  function start() {
+    stop();
+    if (!navigator.onLine) return;
+    $('net').hidden = true;
+    frame = document.createElement('iframe');
+    frame.className = 'basemap';
+    frame.title = 'Яндекс Карты';
+    frame.sandbox = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
+    frame.src = './yandex.html';
+    root.before(frame);
+    timeout = setTimeout(stop, 15000);
+  }
+  window.addEventListener('message', (e) => {
+    if (!frame || e.source !== frame.contentWindow) return;
+    if (e.data === 'failed') return stop();
+    if (e.data === 'ready') {
+      ready = true;
+      sync();
     }
-    clearTimeout(timer);
-    for (const l of [osm, sat, labels, roads, yandex.layer]) if (map.hasLayer(l)) map.removeLayer(l);
-    if (current === 3) offline?.disable();
-    current = n;
-    if (n === 3 && !offline.enable()) current = 0;
-    slider.hidden = current !== 4;
-    errors = 0;
-    success = false;
-    layers[current].forEach((l) => l.addTo(map));
-    if (remember) {
-      prefs().layer = current;
-      auto = false;
-      store();
+    if (e.data === 'drawn') {
+      clearTimeout(timeout);
+      view.classList.add('online-map');
+      slider.hidden = current !== 4;
     }
-    if (remember) close();
-    status();
-    split();
-  }
-  function fallback() {
-    if (success || !errors || current === 3) return;
-    const reason =
-      current === 5 ? 'Яндекс не загрузился. Проверьте сеть и доступ к картам.' : 'Подложка недоступна.';
-    if (offline?.available()) {
-      auto = true;
-      use(3, false);
-      notify(reason + ' Открыт сохранённый район');
-    } else if (current !== 0) {
-      use(0, false);
-      notify(reason + ' Открыта схема');
-    } else notify('Карта не загрузилась. Сбор опор доступен');
-  }
-  for (const tile of [osm, sat, yandex.layer]) {
-    tile.on('tileload', () => {
-      if (map.hasLayer(tile)) {
-        success = true;
-        errors = 0;
-        status();
-      }
+  });
+  slider.oninput = sync;
+  let pending = false;
+  map.on('move zoom resize rotate', () => {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      sync();
     });
-    tile.on('tileerror', () => {
-      if (!map.hasLayer(tile)) return;
-      errors++;
-      status();
-      clearTimeout(timer);
-      timer = setTimeout(fallback, 1300);
-    });
-  }
-  function checkBounds() {
-    if (current === 3) return;
-    success = false;
-    errors = 0;
-  }
-  map.on('movestart', checkBounds);
-  try {
-    offline = await initOffline(map, { notify, close, activate: () => use(offline?.available() ? 3 : 0) });
-  } catch (e) {
-    notify('Не удалось открыть хранилище районов: ' + e.message);
-  }
-  $('net').hidden = !offline;
-  $('net').onclick = () => offline?.open();
+  });
+  $('net').onclick = start;
+  $('layers').textContent = names[current];
   $('layers').onclick = () => {
-    const root = show(
-      'Подложка',
-      names
-        .map((label, i) =>
-          i === 3 && !offline?.available()
-            ? ''
-            : '<button data-base="' + i + '" aria-pressed="' + (i === current) + '">' + label + '</button>',
+    const menu = show(
+      'Яндекс Карты',
+      Object.entries(names)
+        .map(
+          ([id, name]) =>
+            '<button data-base="' + id + '" aria-pressed="' + (+id === current) + '">' + name + '</button>',
         )
         .join('') +
-        '<small>Яндекс — онлайн-схема через Tiles API. Схема — OpenStreetMap. Спутник и подписи — Esri. Дата съёмки зависит от участка. Сравнение разделяет схему и снимок.</small>',
+        '<small>Сравнение — схема слева, спутник справа. Передвигайте разделитель внизу карты. Без сети доступна работа на сетке.</small>',
     );
-    root.querySelectorAll('[data-base]').forEach((b) => (b.onclick = () => use(+b.dataset.base)));
+    menu.querySelectorAll('[data-base]').forEach(
+      (button) =>
+        (button.onclick = () => {
+          current = +button.dataset.base;
+          prefs().layer = current;
+          store();
+          close();
+          $('layers').textContent = names[current];
+          slider.hidden = !ready || current !== 4;
+          if (frame) sync();
+          else start();
+        }),
+    );
   };
-  function network() {
-    if (!navigator.onLine) {
-      if (current !== 3 && offline?.available()) {
-        auto = true;
-        use(3, false);
-      }
-      if (current !== 3) notify('Без сети. Опоры сохраняются на устройстве');
-    } else if (auto) {
-      auto = false;
-      use(prefs().layer || 0, false);
-    } else if (current !== 3) layers[current].forEach((l) => l.redraw());
-    status();
-  }
-  map.on('moveend', status);
-  window.addEventListener('online', network);
-  window.addEventListener('offline', network);
-  const first = prefs().layer || 0;
-  use(first === 3 && !offline?.available() ? 0 : first, false);
-  if (!navigator.onLine) network();
-  installLens(map, canZoom, () =>
-    current === 4 ? { sat: sat.getContainer(), split: slider.value / 100 } : null,
-  );
-  return offline;
+  window.addEventListener('online', start);
+  window.addEventListener('offline', () => {
+    stop();
+    notify('Без сети. Опоры сохраняются на устройстве');
+  });
+  start();
+  installLens(map, canZoom, (value) => {
+    lens = value;
+    sync();
+  });
 }
 
-// Magnify already rendered layers only. No extra network requests or pixel readback.
-function installLens(map, canZoom, comparison) {
+function installLens(map, canZoom, magnify) {
   const root = map.getContainer(),
     lens = document.getElementById('lens');
   let timer,
@@ -189,10 +135,9 @@ function installLens(map, canZoom, comparison) {
     lens.style.left = (rect.height < 350 ? rect.width - size / 2 - 12 : rect.width / 2) + 'px';
     const pane = map.getPane('mapPane');
     const bearing = root.style.getPropertyValue('--map-bearing') || '0deg';
-    const split = comparison();
-    let satellite;
+    magnify({ size, x: parseFloat(lens.style.left), y: parseFloat(lens.style.top), scale });
     const clip = document.createElement('div');
-    clip.style.cssText = 'position:absolute;inset:0;background:#e4ebe9;transform:scale(' + scale + ')';
+    clip.style.cssText = 'position:absolute;inset:0;transform:scale(' + scale + ')';
     const centerX = rect.left + rect.width / 2,
       centerY = rect.top + rect.height / 2;
     for (const el of pane.querySelectorAll('img.leaflet-tile-loaded, canvas, svg.leaflet-zoom-animated')) {
@@ -216,20 +161,13 @@ function installLens(map, canZoom, comparison) {
         height: el.clientHeight + 'px',
         transform: 'translate(-50%, -50%) rotate(' + bearing + ')',
       });
-      if (split?.sat?.contains(el)) {
-        if (!satellite) {
-          satellite = document.createElement('div');
-          const start = size / 2 - 4 + (split.split - 0.5) * rect.width;
-          satellite.style.cssText = 'position:absolute;inset:0;clip-path:inset(0 0 0 ' + start + 'px)';
-          clip.append(satellite);
-        }
-        satellite.append(clone);
-      } else clip.append(clone);
+      clip.append(clone);
     }
     lens.replaceChildren(clip);
   }
   function hide() {
     clearTimeout(timer);
+    if (visible) magnify(null);
     visible = false;
     start = null;
     lens.style.display = 'none';
