@@ -1,17 +1,16 @@
-# Карта кода Mapka 2.4.1
+# Карта кода Mapka 2.5.0
 
 | Зона | Файлы | Точки входа |
 |---|---|---|
 | Вращение и компас | rotation.js, rotation.css | installRotation |
 | Обновление при запуске | start.html, start.js, sw.js | update, install, activate |
 | Сигнал и плавность GPS | movement.js, app.js | createReceiver, createMotion, maxAge, fix |
-| Яндекс | yandex.js, yandex.css, maps.js | setupMaps |
+| Яндекс | yandex.html, yandex.js, yandex.css | update, draw, magnify |
 | Android | android/src/FieldActivity.java, android/build.ps1 | onCreate, checkRelease |
 | Каркас, темы, обратная связь | index.html, app.css, ui.js | show, close, notify, confirmAction |
 | Сеанс, история, GPS и опоры | app.js | boot, commit, replay, select, preview, submit, fix, installBack |
 | Теги, геодезия и формат | field.js | code, decode, xy, txt, download |
 | Подложки, сравнение и лупа | maps.js | setupMaps, installLens |
-| Схемы без сети | offline.js, offline.css | readArea, parseOSM, parseGeo, drawTile, initOffline |
 | Проходимость | routes.js, routes.css | createRoutes, draw, preview, tap, vertices, join |
 | Снимки, импорт и шифрование | storage.js | normalize, load, save, backup, restore |
 | Передача пакетов | outbox.js | keep, outbox |
